@@ -8,6 +8,8 @@
 #include <omp.h>
 #endif
 
+#include <malloc.h>
+
 #include <functional>
 #include <sstream>
 
@@ -507,6 +509,9 @@ void FHEController::clear_rotation_keys() {
     plaintext_cache.clear();
     OperationProfiler::instance().setRotationKeySet("");
     OperationProfiler::instance().sampleResources("rotation_keys_cleared");
+    // Rotation keys are large and freed in bulk, so return the free pages to the system.
+    malloc_trim(0);
+    OperationProfiler::instance().sampleResources("rotation_keys_cleared_trimmed");
 }
 
 void FHEController::clear_context(int bootstrapping_key_slots) {

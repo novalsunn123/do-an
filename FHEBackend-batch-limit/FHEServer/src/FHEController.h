@@ -40,6 +40,7 @@ public:
     void generate_context(int log_ring, int log_scale, int log_primes, int digits_hks, int cts_levels, int stc_levels, int relu_deg, bool serialize = false);
     void load_context(bool verbose = true);
     void load_server_context(bool verbose = true);
+    void record_benchmark_metadata();
     void test_context();
 
     /*

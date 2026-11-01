@@ -3,6 +3,12 @@
 //
 
 #include "FHEController.h"
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+#include "version.h"
 #include "Profiler.h"
 
 namespace {
@@ -306,7 +312,27 @@ void FHEController::load_server_context(bool verbose) {
     circuit_depth = levelsUsedBeforeBootstrap +
         FHECKKSRNS::GetBootstrapDepth(8, level_budget, SPARSE_TERNARY);
     num_slots = 1 << 14;
+    record_benchmark_metadata();
+    OperationProfiler::instance().sampleResources("context_loaded");
     if (verbose) cout << "Server context loaded without a secret key." << endl;
+}
+
+void FHEController::record_benchmark_metadata() {
+    OperationProfiler& profiler = OperationProfiler::instance();
+    if (!profiler.enabled()) return;
+    profiler.setMetadata("openfhe_version", GetOPENFHEVersion());
+    profiler.setMetadata("keyset", parameters_folder);
+    profiler.setMetadata("ring_dimension", to_string(context->GetRingDimension()));
+    profiler.setMetadata("towers_q", to_string(
+        context->GetCryptoParameters()->GetElementParams()->GetParams().size()));
+    profiler.setMetadata("circuit_depth", to_string(circuit_depth));
+    profiler.setMetadata("relu_degree", to_string(relu_degree));
+    profiler.setMetadata("level_budget", to_string(level_budget[0]) + "," + to_string(level_budget[1]));
+#ifdef _OPENMP
+    profiler.setMetadata("omp_max_threads", to_string(omp_get_max_threads()));
+#else
+    profiler.setMetadata("omp_max_threads", "not_built_with_openmp");
+#endif
 }
 
 void FHEController::test_context() {
@@ -425,6 +451,7 @@ void FHEController::load_bootstrapping_and_rotation_keys(const string& filename,
         OperationProfiler::instance().setRotationKeySet(filename);
     }
 
+    OperationProfiler::instance().sampleResources("keys_loaded_" + filename);
     if (verbose) cout << "(2/2) Rotation keys read!" << endl;
 
     if (verbose) print_duration(start, "Loading bootstrapping pre-computations + rotations");
@@ -454,6 +481,7 @@ void FHEController::load_rotation_keys(const string& filename, bool verbose) {
         OperationProfiler::instance().setRotationKeySet(filename);
     }
 
+    OperationProfiler::instance().sampleResources("keys_loaded_" + filename);
     if (verbose) {
         cout << "(1/1) Rotation keys read!" << endl;
         print_duration(start, "Loading rotation keys");
@@ -473,6 +501,7 @@ void FHEController::clear_bootstrapping_and_rotation_keys(int bootstrap_num_slot
 void FHEController::clear_rotation_keys() {
     context->ClearEvalAutomorphismKeys();
     OperationProfiler::instance().setRotationKeySet("");
+    OperationProfiler::instance().sampleResources("rotation_keys_cleared");
 }
 
 void FHEController::clear_context(int bootstrapping_key_slots) {
@@ -551,19 +580,21 @@ vector<double> FHEController::decrypt_tovector(const Ctxt &c, int slots) {
  * Homomorphic operations
  */
 Ctxt FHEController::add(const Ctxt &c1, const Ctxt &c2) {
+    ProfileScope profile("eval_add", "controller_eval_add");
     return context->EvalAdd(c1, c2);
 }
 
 Ctxt FHEController::add(const Ctxt &c, const Ptxt &p) {
+    ProfileScope profile("eval_add", "controller_eval_add_plain");
     return context->EvalAdd(c, p);
 }
 
 Ctxt FHEController::mult(const Ctxt &c1, double d) {
-    Ptxt p = encode(d, c1->GetLevel(), num_slots);
-    return context->EvalMult(c1, p);
+    return mult(c1, encode(d, c1->GetLevel(), num_slots));
 }
 
 Ctxt FHEController::mult(const Ctxt &c, const Ptxt& p) {
+    ProfileScope profile("eval_mult_plain", "controller_eval_mult_plain");
     return context->EvalMult(c, p);
 }
 
@@ -617,11 +648,14 @@ Ctxt FHEController::bootstrap(const Ctxt &c, int precision, bool timing) {
 
 Ctxt FHEController::relu(const Ctxt &c, double scale, bool timing) {
     ProfileScope profile("activation", "relu_degree_" + to_string(relu_degree));
+    profile.setSlots(c->GetSlots());
+    profile.setLevelBefore(c->GetLevel());
     auto start = start_time();
 
     Ctxt res = context->EvalChebyshevFunction([scale](double x) -> double { if (x < 0) return 0; else return (1 / scale) * x; }, c,
                                               -1,
                                               1, relu_degree);
+    profile.setLevelAfter(res->GetLevel());
 
     if (timing) {
         print_duration(start, "ReLU d = " + to_string(relu_degree) + " evaluation");
@@ -752,6 +786,8 @@ void FHEController::print_min_max(const Ctxt &c) {
  */
 Ctxt FHEController::convbn_initial(const Ctxt &in, double scale, bool timing) {
     ProfileScope profile("convolution", "initial_convolution");
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     ProfiledConvolutionContext profiled_context(context, "initial_convolution");
     auto start = start_time();
 
@@ -822,6 +858,8 @@ Ctxt FHEController::convbn_initial(const Ctxt &in, double scale, bool timing) {
 
 Ctxt FHEController::convbn(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer1_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     ProfiledConvolutionContext profiled_context(
         context, "layer1_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
     auto start = start_time();
@@ -885,6 +923,8 @@ Ctxt FHEController::convbn(const Ctxt &in, int layer, int n, double scale, bool 
 
 Ctxt FHEController::convbn2(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer2_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     ProfiledConvolutionContext profiled_context(
         context, "layer2_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
     auto start = start_time();
@@ -948,6 +988,8 @@ Ctxt FHEController::convbn2(const Ctxt &in, int layer, int n, double scale, bool
 
 Ctxt FHEController::convbn3(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer3_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     ProfiledConvolutionContext profiled_context(
         context, "layer3_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
     auto start = start_time();
@@ -1011,6 +1053,8 @@ Ctxt FHEController::convbn3(const Ctxt &in, int layer, int n, double scale, bool
 
 vector<Ctxt> FHEController::convbn1632sx(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer2_transition_main_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     ProfiledConvolutionContext profiled_context(
         context, "layer2_transition_main_conv_" + to_string(n));
     auto start = start_time();
@@ -1089,6 +1133,8 @@ vector<Ctxt> FHEController::convbn1632sx(const Ctxt &in, int layer, int n, doubl
 
 vector<Ctxt> FHEController::convbn1632dx(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer2_transition_skip_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     ProfiledConvolutionContext profiled_context(
         context, "layer2_transition_skip_conv_" + to_string(n));
     auto start = start_time();
@@ -1144,6 +1190,8 @@ vector<Ctxt> FHEController::convbn1632dx(const Ctxt &in, int layer, int n, doubl
 
 vector<Ctxt> FHEController::convbn3264sx(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer3_transition_main_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     ProfiledConvolutionContext profiled_context(
         context, "layer3_transition_main_conv_" + to_string(n));
     auto start = start_time();
@@ -1222,6 +1270,8 @@ vector<Ctxt> FHEController::convbn3264sx(const Ctxt &in, int layer, int n, doubl
 
 vector<Ctxt> FHEController::convbn3264dx(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer3_transition_skip_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     ProfiledConvolutionContext profiled_context(
         context, "layer3_transition_skip_conv_" + to_string(n));
     auto start = start_time();
@@ -1277,6 +1327,7 @@ vector<Ctxt> FHEController::convbn3264dx(const Ctxt &in, int layer, int n, doubl
 
 Ctxt FHEController::downsample1024to256(const Ctxt &c1, const Ctxt &c2) {
     ProfileScope profile("downsample", "downsample_1024_to_256");
+    profile.setLevelBefore(c1->GetLevel());
     c1->SetSlots(32768);
     c2->SetSlots(32768);
     num_slots = 16384*2;
@@ -1289,10 +1340,10 @@ Ctxt FHEController::downsample1024to256(const Ctxt &c1, const Ctxt &c2) {
     /*
      * We first juxtapose the values in the rows
      */
-    fullpack = context->EvalMult(context->EvalAdd(fullpack, profiled_rotate(fullpack, 1)), gen_mask(2, fullpack->GetLevel()));
-    fullpack = context->EvalMult(context->EvalAdd(fullpack, profiled_rotate(profiled_rotate(fullpack, 1), 1)), gen_mask(4, fullpack->GetLevel()));
-    fullpack = context->EvalMult(context->EvalAdd(fullpack, profiled_rotate(fullpack, 4)), gen_mask(8, fullpack->GetLevel()));
-    fullpack = context->EvalAdd(fullpack, profiled_rotate(fullpack, 8));
+    fullpack = mult(add(fullpack, profiled_rotate(fullpack, 1)), gen_mask(2, fullpack->GetLevel()));
+    fullpack = mult(add(fullpack, profiled_rotate(profiled_rotate(fullpack, 1), 1)), gen_mask(4, fullpack->GetLevel()));
+    fullpack = mult(add(fullpack, profiled_rotate(fullpack, 4)), gen_mask(8, fullpack->GetLevel()));
+    fullpack = add(fullpack, profiled_rotate(fullpack, 8));
 
     Ctxt downsampledrows = encrypt({0});
 
@@ -1301,8 +1352,8 @@ Ctxt FHEController::downsample1024to256(const Ctxt &c1, const Ctxt &c2) {
      * Then, the rows themselves (this method is a little bit slower, but requires one Automorphism Key)
      */
     for (int i = 0; i < 16; i++) {
-        Ctxt masked = context->EvalMult(fullpack, mask_first_n_mod(16, 1024, i, fullpack->GetLevel()));
-        downsampledrows = context->EvalAdd(downsampledrows, masked);
+        Ctxt masked = mult(fullpack, mask_first_n_mod(16, 1024, i, fullpack->GetLevel()));
+        downsampledrows = add(downsampledrows, masked);
         if (i < 15) {
             fullpack = profiled_rotate(fullpack, 64 - 16); //Si può fare fast
         }
@@ -1313,18 +1364,20 @@ Ctxt FHEController::downsample1024to256(const Ctxt &c1, const Ctxt &c2) {
      */
     Ctxt downsampledchannels = encrypt({0});
     for (int i = 0; i < 32; i++) {
-        Ctxt masked = context->EvalMult(downsampledrows, mask_channel(i, downsampledrows->GetLevel()));
-        downsampledchannels = context->EvalAdd(downsampledchannels, masked);
+        Ctxt masked = mult(downsampledrows, mask_channel(i, downsampledrows->GetLevel()));
+        downsampledchannels = add(downsampledchannels, masked);
         downsampledchannels = profiled_rotate(downsampledchannels, -(1024 - 256));
     }
 
     downsampledchannels = profiled_rotate(downsampledchannels, (1024 - 256) * 32);
-    downsampledchannels = context->EvalAdd(downsampledchannels, profiled_rotate(downsampledchannels, -8192));
-    downsampledchannels = context->EvalAdd(
+    downsampledchannels = add(downsampledchannels, profiled_rotate(downsampledchannels, -8192));
+    downsampledchannels = add(
         downsampledchannels,
         profiled_rotate(profiled_rotate(downsampledchannels, -8192), -8192));
 
     downsampledchannels->SetSlots(8192);
+    profile.setSlots(8192);
+    profile.setLevelAfter(downsampledchannels->GetLevel());
 
     return downsampledchannels;
 
@@ -1333,21 +1386,22 @@ Ctxt FHEController::downsample1024to256(const Ctxt &c1, const Ctxt &c2) {
 
 Ctxt FHEController::downsample256to64(const Ctxt &c1, const Ctxt &c2) {
     ProfileScope profile("downsample", "downsample_256_to_64");
+    profile.setLevelBefore(c1->GetLevel());
     c1->SetSlots(16384);
     c2->SetSlots(16384);
     num_slots = 8192*2;
     Ctxt fullpack = add(mult(c1, mask_first_n(8192, c1->GetLevel())), mult(c2, mask_second_n(8192, c2->GetLevel())));
 
     //Affianco tutte le righe
-    fullpack = context->EvalMult(context->EvalAdd(fullpack, profiled_rotate(fullpack, 1)), gen_mask(2, fullpack->GetLevel()));
-    fullpack = context->EvalMult(context->EvalAdd(fullpack, profiled_rotate(profiled_rotate(fullpack, 1), 1)), gen_mask(4, fullpack->GetLevel()));
-    fullpack = context->EvalAdd(fullpack, profiled_rotate(fullpack, 4));
+    fullpack = mult(add(fullpack, profiled_rotate(fullpack, 1)), gen_mask(2, fullpack->GetLevel()));
+    fullpack = mult(add(fullpack, profiled_rotate(profiled_rotate(fullpack, 1), 1)), gen_mask(4, fullpack->GetLevel()));
+    fullpack = add(fullpack, profiled_rotate(fullpack, 4));
 
     Ctxt downsampledrows = encrypt({0});
 
     for (int i = 0; i < 32; i++) {
-        Ctxt masked = context->EvalMult(fullpack, mask_first_n_mod2(8, 256, i, fullpack->GetLevel()));
-        downsampledrows = context->EvalAdd(downsampledrows, masked);
+        Ctxt masked = mult(fullpack, mask_first_n_mod2(8, 256, i, fullpack->GetLevel()));
+        downsampledrows = add(downsampledrows, masked);
         if (i < 31) {
             fullpack = profiled_rotate(fullpack, 32 - 8);
         }
@@ -1360,8 +1414,8 @@ Ctxt FHEController::downsample256to64(const Ctxt &c1, const Ctxt &c2) {
     Ctxt downsampledchannels = encrypt({0});
     for (int i = 0; i < 64; i++) {
         //N.B. se ruoto downsampledrows posso farle fast
-        Ctxt masked = context->EvalMult(downsampledrows, mask_channel_2(i, downsampledrows->GetLevel()));
-        downsampledchannels = context->EvalAdd(downsampledchannels, masked);
+        Ctxt masked = mult(downsampledrows, mask_channel_2(i, downsampledrows->GetLevel()));
+        downsampledchannels = add(downsampledchannels, masked);
         downsampledchannels = profiled_rotate(downsampledchannels, -(256 - 64));
     }
 
@@ -1370,12 +1424,14 @@ Ctxt FHEController::downsample256to64(const Ctxt &c1, const Ctxt &c2) {
     //exit(1);
 
     downsampledchannels = profiled_rotate(downsampledchannels, (256 - 64) * 64);
-    downsampledchannels = context->EvalAdd(downsampledchannels, profiled_rotate(downsampledchannels, -4096));
-    downsampledchannels = context->EvalAdd(
+    downsampledchannels = add(downsampledchannels, profiled_rotate(downsampledchannels, -4096));
+    downsampledchannels = add(
         downsampledchannels,
         profiled_rotate(profiled_rotate(downsampledchannels, -4096), -4096));
 
     downsampledchannels->SetSlots(4096);
+    profile.setSlots(4096);
+    profile.setLevelAfter(downsampledchannels->GetLevel());
 
     return downsampledchannels;
 
@@ -1408,6 +1464,8 @@ Ctxt FHEController::repeat(const Ctxt &in, int slots) {
 
 Ctxt FHEController::convbn1632sxV2(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer2_transition_main_v2_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     auto start = start_time();
 
     vector<Ctxt> c_rotations;
@@ -1483,6 +1541,8 @@ Ctxt FHEController::convbn1632sxV2(const Ctxt &in, int layer, int n, double scal
 
 Ctxt FHEController::convbn1632dxV2(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer2_transition_skip_v2_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     auto start = start_time();
 
     in->SetSlots(16384 * 2);
@@ -1532,6 +1592,8 @@ Ctxt FHEController::convbn1632dxV2(const Ctxt &in, int layer, int n, double scal
 
 Ctxt FHEController::convbnV2(const Ctxt &in, int layer, int n, double scale, bool timing) {
     ProfileScope profile("convolution", "layer1_v2_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
+    profile.setSlots(in->GetSlots());
+    profile.setLevelBefore(in->GetLevel());
     auto start = start_time();
 
     vector<Ctxt> c_rotations;

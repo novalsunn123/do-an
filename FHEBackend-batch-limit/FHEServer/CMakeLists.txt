@@ -20,6 +20,8 @@ add_executable(FHEServer
         src/main.cpp
         src/BatchPolicy.cpp
         src/BatchPolicy.h
+        src/BenchmarkReport.cpp
+        src/BenchmarkReport.h
         src/FHEController.cpp
         src/FHEController.h
         src/PackedWeights.cpp
@@ -55,6 +57,8 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(FHEServerProfilerSmokeTest
             tests/ProfilerSmokeTest.cpp
+            src/BenchmarkReport.cpp
+            src/BenchmarkReport.h
             src/Profiler.cpp
             src/Profiler.h)
     target_include_directories(FHEServerProfilerSmokeTest PRIVATE src)

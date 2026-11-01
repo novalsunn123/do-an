@@ -255,6 +255,9 @@ void executeResNet20Batch() {
              << " images (configured maximum: " << max_images << ")." << endl;
     }
     const auto batch_started = steady_clock::now();
+    OperationProfiler& profiler = OperationProfiler::instance();
+    profiler.setMetadata("mode", "infer_batch");
+    profiler.setMetadata("batch_images", to_string(jobs.size()));
     ProfileScope circuit_profile("pipeline", "fhe_circuit", "Batch", "");
 
     controller.load_bootstrapping_and_rotation_keys("rotations-layer1.bin", 16384, verbose > 1);
@@ -268,6 +271,7 @@ void executeResNet20Batch() {
         job.layer1_seconds += elapsedSeconds(started);
         cout << "[batch " << job.index << '/' << jobs.size() << "] layer1 complete" << endl;
     }
+    profiler.sampleResources("stage_end_layer1");
 
     for (auto& job : jobs) {
         const auto started = steady_clock::now();
@@ -277,6 +281,7 @@ void executeResNet20Batch() {
         removeCheckpoint(job.checkpoint_directory / "layer1.bin");
         job.layer2_seconds += elapsedSeconds(started);
     }
+    profiler.sampleResources("stage_end_layer2_transition_prepare");
 
     controller.clear_bootstrapping_and_rotation_keys(16384);
     controller.load_rotation_keys("rotations-layer2-downsample.bin", verbose > 1);
@@ -287,6 +292,7 @@ void executeResNet20Batch() {
         removeTransition(job, "layer2-transition");
         job.layer2_seconds += elapsedSeconds(started);
     }
+    profiler.sampleResources("stage_end_layer2_downsample");
 
     controller.clear_rotation_keys();
     controller.load_bootstrapping_and_rotation_keys("rotations-layer2.bin", 8192, verbose > 1);
@@ -299,6 +305,7 @@ void executeResNet20Batch() {
         job.layer2_seconds += elapsedSeconds(started);
         cout << "[batch " << job.index << '/' << jobs.size() << "] layer2 complete" << endl;
     }
+    profiler.sampleResources("stage_end_layer2");
 
     for (auto& job : jobs) {
         const auto started = steady_clock::now();
@@ -308,6 +315,7 @@ void executeResNet20Batch() {
         removeCheckpoint(job.checkpoint_directory / "layer2.bin");
         job.layer3_seconds += elapsedSeconds(started);
     }
+    profiler.sampleResources("stage_end_layer3_transition_prepare");
 
     controller.clear_bootstrapping_and_rotation_keys(8192);
     controller.load_rotation_keys("rotations-layer3-downsample.bin", verbose > 1);
@@ -318,6 +326,7 @@ void executeResNet20Batch() {
         removeTransition(job, "layer3-transition");
         job.layer3_seconds += elapsedSeconds(started);
     }
+    profiler.sampleResources("stage_end_layer3_downsample");
 
     controller.clear_rotation_keys();
     controller.load_bootstrapping_and_rotation_keys("rotations-layer3.bin", 4096, verbose > 1);
@@ -330,6 +339,7 @@ void executeResNet20Batch() {
         job.layer3_seconds += elapsedSeconds(started);
         cout << "[batch " << job.index << '/' << jobs.size() << "] layer3 complete" << endl;
     }
+    profiler.sampleResources("stage_end_layer3");
 
     controller.clear_bootstrapping_and_rotation_keys(4096);
     controller.load_rotation_keys("rotations-finallayer.bin", verbose > 1);
@@ -345,7 +355,17 @@ void executeResNet20Batch() {
         filesystem::remove(job.checkpoint_directory, error);
         if (error) throw runtime_error("Cannot remove checkpoint directory: " + error.message());
         cout << "Encrypted result saved to " << job.output << endl;
+        ImageTiming timing;
+        timing.index = job.index;
+        timing.input = job.input.string();
+        timing.output = job.output.string();
+        timing.layer1_seconds = job.layer1_seconds;
+        timing.layer2_seconds = job.layer2_seconds;
+        timing.layer3_seconds = job.layer3_seconds;
+        timing.final_seconds = job.final_seconds;
+        profiler.recordImage(std::move(timing));
     }
+    profiler.sampleResources("stage_end_final");
 
     circuit_profile.finish();
     const auto metrics_parent = filesystem::path(batch_metrics_filename).parent_path();
@@ -371,6 +391,12 @@ void executeResNet20Batch() {
 
 void executeResNet20() {
     if (verbose >= 0) cout << "Encrypted ResNet20 classification started." << endl;
+    OperationProfiler& profiler = OperationProfiler::instance();
+    profiler.setMetadata("mode", "infer");
+    ImageTiming image_timing;
+    image_timing.index = 1;
+    image_timing.input = input_filename;
+    image_timing.output = output_filename;
 
     Ctxt firstLayer, resLayer1, resLayer2, resLayer3, finalRes;
 
@@ -398,8 +424,10 @@ void executeResNet20() {
     auto start = start_time();
     ProfileScope circuit_profile("pipeline", "fhe_circuit", "pipeline", "");
 
+    const auto initial_started = steady_clock::now();
     firstLayer = initial_layer(in);
     if (print_intermediate_values) controller.print(firstLayer, 16384, "Initial layer: ");
+    image_timing.layer1_seconds = elapsedSeconds(initial_started);
   
     /*
      * Layer 1: 16 channels of 32x32
@@ -410,6 +438,8 @@ void executeResNet20() {
         resLayer1 = layer1(firstLayer);
         Serial::SerializeToFile("../checkpoints/layer1.bin", resLayer1, SerType::BINARY);
     }
+    image_timing.layer1_seconds += elapsedSeconds(startLayer);
+    profiler.sampleResources("stage_end_layer1");
     if (print_intermediate_values) controller.print(resLayer1, 16384, "Layer 1: ");
     if (verbose > 0) print_duration(startLayer, "Layer 1 took:");
 
@@ -423,6 +453,8 @@ void executeResNet20() {
         resLayer2 = layer2(resLayer1);
         Serial::SerializeToFile("../checkpoints/layer2.bin", resLayer2, SerType::BINARY);
     }
+    image_timing.layer2_seconds = elapsedSeconds(startLayer);
+    profiler.sampleResources("stage_end_layer2");
     if (print_intermediate_values) controller.print(resLayer2, 8192, "Layer 2: ");
     if (verbose > 0) print_duration(startLayer, "Layer 2 took:");
 
@@ -436,12 +468,18 @@ void executeResNet20() {
         resLayer3 = layer3(resLayer2);
         Serial::SerializeToFile("../checkpoints/layer3.bin", resLayer3, SerType::BINARY);
     }
+    image_timing.layer3_seconds = elapsedSeconds(startLayer);
+    profiler.sampleResources("stage_end_layer3");
     if (print_intermediate_values) controller.print(resLayer3, 4096, "Layer 3: ");
     if (verbose > 0) print_duration(startLayer, "Layer 3 took:");
 
 
+    const auto final_started = steady_clock::now();
     Serial::DeserializeFromFile("../checkpoints/layer3.bin", resLayer3, SerType::BINARY);
     finalRes = final_layer(resLayer3);
+    image_timing.final_seconds = elapsedSeconds(final_started);
+    profiler.sampleResources("stage_end_final");
+    profiler.recordImage(image_timing);
     const auto output_parent = std::filesystem::path(output_filename).parent_path();
     if (!output_parent.empty()) std::filesystem::create_directories(output_parent);
     {

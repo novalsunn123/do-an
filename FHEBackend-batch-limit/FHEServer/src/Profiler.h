@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -25,6 +26,30 @@ struct ProfileEvent {
     std::optional<std::uintmax_t> file_size_bytes;
 };
 
+struct ResourceSample {
+    std::string label;
+    double elapsed_seconds = 0.0;
+    std::uint64_t rss_kb = 0;
+    std::uint64_t peak_rss_kb = 0;
+    std::uint64_t swap_kb = 0;
+    double user_cpu_seconds = 0.0;
+    double system_cpu_seconds = 0.0;
+    std::int64_t minor_faults = 0;
+    std::int64_t major_faults = 0;
+    std::int64_t voluntary_context_switches = 0;
+    std::int64_t involuntary_context_switches = 0;
+};
+
+struct ImageTiming {
+    std::size_t index = 0;
+    std::string input;
+    std::string output;
+    double layer1_seconds = 0.0;
+    double layer2_seconds = 0.0;
+    double layer3_seconds = 0.0;
+    double final_seconds = 0.0;
+};
+
 class OperationProfiler {
 public:
     static OperationProfiler& instance();
@@ -37,6 +62,12 @@ public:
                         double duration_seconds, const std::string& file = "",
                         bool include_file_size = false);
     void finalize(const std::string& status, const std::string& error_summary = "");
+
+    // Benchmark data. All of these are no-ops while profiling is disabled.
+    void sampleResources(const std::string& label);
+    void setMetadata(const std::string& key, const std::string& value);
+    void addCounter(const std::string& name, std::uint64_t delta = 1);
+    void recordImage(ImageTiming image);
 
     void setContext(const std::string& layer, const std::string& block);
     void setRotationKeySet(const std::string& key_set);
@@ -60,6 +91,11 @@ private:
     std::string commit_;
     std::string branch_;
     std::vector<ProfileEvent> events_;
+    std::chrono::steady_clock::time_point started_;
+    std::vector<ResourceSample> resources_;
+    std::map<std::string, std::string> metadata_;
+    std::map<std::string, std::uint64_t> counters_;
+    std::vector<ImageTiming> images_;
 };
 
 class ProfileContextScope {

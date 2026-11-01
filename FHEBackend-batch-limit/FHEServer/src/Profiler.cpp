@@ -12,9 +12,15 @@
 #include <stdexcept>
 #include <tuple>
 
+#include <sys/resource.h>
+
+#include "BenchmarkReport.h"
 #include "RotationKeySchedule.h"
 
 namespace {
+using report_format::csvEscape;
+using report_format::jsonEscape;
+
 thread_local std::string profile_layer;
 thread_local std::string profile_block;
 thread_local std::string profile_rotation_key_set;
@@ -29,37 +35,23 @@ std::string environmentValue(const char* name) {
     return value == nullptr ? std::string() : std::string(value);
 }
 
-std::string jsonEscape(const std::string& value) {
-    std::ostringstream escaped;
-    for (const unsigned char c : value) {
-        switch (c) {
-            case '"': escaped << "\\\""; break;
-            case '\\': escaped << "\\\\"; break;
-            case '\b': escaped << "\\b"; break;
-            case '\f': escaped << "\\f"; break;
-            case '\n': escaped << "\\n"; break;
-            case '\r': escaped << "\\r"; break;
-            case '\t': escaped << "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    escaped << "\\u" << std::hex << std::setw(4) << std::setfill('0')
-                            << static_cast<int>(c) << std::dec;
-                } else {
-                    escaped << c;
-                }
-        }
-    }
-    return escaped.str();
+double timevalSeconds(const timeval& value) {
+    return static_cast<double>(value.tv_sec) + static_cast<double>(value.tv_usec) / 1e6;
 }
 
-std::string csvEscape(const std::string& value) {
-    if (value.find_first_of(",\"\r\n") == std::string::npos) return value;
-    std::string escaped = "\"";
-    for (const char c : value) {
-        escaped += c == '"' ? "\"\"" : std::string(1, c);
+// Reads VmRSS, VmHWM and VmSwap in kB. Fields that the kernel omits stay at zero.
+void readProcessMemory(ResourceSample& sample) {
+    std::ifstream status("/proc/self/status");
+    std::string name;
+    std::uint64_t value = 0;
+    std::string line;
+    while (std::getline(status, line)) {
+        std::istringstream fields(line);
+        if (!(fields >> name >> value)) continue;
+        if (name == "VmRSS:") sample.rss_kb = value;
+        else if (name == "VmHWM:") sample.peak_rss_kb = value;
+        else if (name == "VmSwap:") sample.swap_kb = value;
     }
-    escaped += '"';
-    return escaped;
 }
 
 std::optional<double> durationForName(const std::vector<ProfileEvent>& events,
@@ -196,6 +188,7 @@ void OperationProfiler::configureFromEnvironment() {
                (explicitly_enabled || !explicit_directory.empty() || !ci_directory.empty());
     if (!enabled_) return;
 
+    started_ = std::chrono::steady_clock::now();
     output_directory_ = !explicit_directory.empty() ? explicit_directory :
                         (!ci_directory.empty() ? ci_directory : ".");
     commit_ = environmentValue("FHE_BENCHMARK_COMMIT");
@@ -246,6 +239,44 @@ void OperationProfiler::recordDuration(const std::string& event_type,
     record(std::move(event));
 }
 
+void OperationProfiler::sampleResources(const std::string& label) {
+    if (!enabled_) return;
+    ResourceSample sample;
+    sample.label = label;
+    sample.elapsed_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - started_).count();
+    readProcessMemory(sample);
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) == 0) {
+        sample.user_cpu_seconds = timevalSeconds(usage.ru_utime);
+        sample.system_cpu_seconds = timevalSeconds(usage.ru_stime);
+        sample.minor_faults = usage.ru_minflt;
+        sample.major_faults = usage.ru_majflt;
+        sample.voluntary_context_switches = usage.ru_nvcsw;
+        sample.involuntary_context_switches = usage.ru_nivcsw;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    resources_.push_back(std::move(sample));
+}
+
+void OperationProfiler::setMetadata(const std::string& key, const std::string& value) {
+    if (!enabled_) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    metadata_[key] = value;
+}
+
+void OperationProfiler::addCounter(const std::string& name, std::uint64_t delta) {
+    if (!enabled_) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    counters_[name] += delta;
+}
+
+void OperationProfiler::recordImage(ImageTiming image) {
+    if (!enabled_) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    images_.push_back(std::move(image));
+}
+
 void OperationProfiler::setContext(const std::string& layer, const std::string& block) {
     profile_layer = layer;
     profile_block = block;
@@ -269,12 +300,18 @@ std::string OperationProfiler::currentRotationKeySet() const {
 
 void OperationProfiler::finalize(const std::string& status, const std::string& error_summary) {
     if (!enabled_) return;
+    sampleResources("finalize");
     std::vector<ProfileEvent> events;
+    benchmark_report::Input benchmark;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (finalized_) return;
         finalized_ = true;
         events = events_;
+        benchmark.metadata = metadata_;
+        benchmark.counters = counters_;
+        benchmark.resources = resources_;
+        benchmark.images = images_;
     }
     std::sort(events.begin(), events.end(), [](const ProfileEvent& left, const ProfileEvent& right) {
         return left.sequence < right.sequence;
@@ -282,6 +319,13 @@ void OperationProfiler::finalize(const std::string& status, const std::string& e
     writeMarkdown(status, error_summary, events);
     writeJson(status, error_summary, events);
     writeCsv(events);
+
+    benchmark.status = status;
+    benchmark.error_summary = error_summary;
+    benchmark.commit = commit_;
+    benchmark.branch = branch_;
+    benchmark.events = std::move(events);
+    benchmark_report::write(output_directory_, benchmark);
 }
 
 void OperationProfiler::writeMarkdown(const std::string& status,

@@ -1,3 +1,4 @@
+#include "BenchmarkReport.h"
 #include "Profiler.h"
 #include "RotationKeySchedule.h"
 
@@ -69,11 +70,29 @@ int main(int argc, char* argv[]) {
     profiler.recordDuration("eval_mult_plain", "eval_mult_plain", 0.070);
     profiler.recordDuration("eval_add", "eval_add", 0.080);
     profiler.recordDuration("eval_add_many", "eval_add_many", 0.090);
+    profiler.recordDuration("pipeline", "total_infer_command", 1.000);
+    profiler.setMetadata("mode", "smoke");
+    profiler.addCounter("mask_cache_hit", 2);
+    profiler.addCounter("mask_cache_hit");
+    profiler.sampleResources("stage_end");
+    ImageTiming image;
+    image.index = 1;
+    image.input = "in,put.bin";
+    image.output = "output.bin";
+    image.layer1_seconds = 1.0;
+    image.final_seconds = 0.5;
+    profiler.recordImage(image);
     profiler.finalize("passed");
 
     const std::string json = readFile(output_directory / "fhe-operation-profile.json");
     const std::string markdown = readFile(output_directory / "fhe-operation-profile.md");
     const std::string csv = readFile(output_directory / "fhe-operation-events.csv");
+    const std::string benchmark_json = readFile(output_directory / "fhe-benchmark.json");
+    const std::string benchmark_markdown = readFile(output_directory / "fhe-benchmark.md");
+    const std::string benchmark_images = readFile(output_directory / "fhe-benchmark-images.csv");
+    const std::string benchmark_resources =
+        readFile(output_directory / "fhe-benchmark-resources.csv");
+    const auto statistics = benchmark_report::computeStatistics({5.0, 1.0, 3.0, 2.0, 4.0});
     const auto& layer2Downsample =
         fhe_rotation_keys::find("rotations-layer2-downsample.bin").application_rotations;
     const auto& layer3Downsample =
@@ -81,6 +100,20 @@ int main(int argc, char* argv[]) {
 
     const bool valid =
         contains(json, "\"schema_version\": 3") &&
+        contains(benchmark_json, "\"schema_version\": 1") &&
+        contains(benchmark_json, "\"mode\": \"smoke\"") &&
+        contains(benchmark_json, "\"mask_cache_hit\": 3") &&
+        contains(benchmark_json, "\"image_count\": 1") &&
+        contains(benchmark_json, "\"eval_add\": {\"count\": 1") &&
+        contains(benchmark_json, "\"unattributed_seconds\": 0.6") &&
+        contains(benchmark_markdown, "## Time by operation") &&
+        contains(benchmark_images, "1,\"in,put.bin\",output.bin,1.500000,1.000000") &&
+        contains(benchmark_resources, "stage_end,") &&
+        contains(benchmark_resources, "finalize,") &&
+        statistics.count == 5 && statistics.total_seconds == 15.0 &&
+        statistics.minimum_seconds == 1.0 && statistics.p50_seconds == 3.0 &&
+        statistics.p95_seconds == 5.0 && statistics.maximum_seconds == 5.0 &&
+        benchmark_report::computeStatistics({}).count == 0 &&
         contains(json, "\"convolution_operation_summary\"") &&
         contains(json, "\"rotation_usage_summary\"") &&
         contains(json, "\"rotation_index\": 1") &&

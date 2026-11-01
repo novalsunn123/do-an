@@ -6,6 +6,13 @@ set -Eeuo pipefail
 #   ./run_full_val_staged.sh [batch_size] [keyset]
 #   ./run_full_val_staged.sh --check [batch_size] [keyset]
 #   ./run_full_val_staged.sh --resume <run-directory>
+#
+# Optional environment:
+#   FHE_VAL_LIMIT=<n>       Run only the first n images per class (for smoke tests).
+#   FHE_RUN_PROFILE=0       Do not write per-batch benchmark reports.
+#   FHE_BASELINE_RUN=<dir>  Compare the final benchmark summary with this earlier run.
+#   FHE_OMP_THREADS=<n>     Export OMP_NUM_THREADS for the server.
+#   FHE_OMP_PIN=1           Export OMP_PROC_BIND=close and OMP_PLACES=cores for the server.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 WORKSPACE="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
@@ -44,6 +51,14 @@ CLIENT_KEYS="$CLIENT_ROOT/keys_exp${KEYSET}"
 SERVER_KEYS="$SERVER_ROOT/keys_exp${KEYSET}"
 
 die() { echo "Error: $*" >&2; exit 1; }
+[[ -z "${FHE_VAL_LIMIT:-}" || "${FHE_VAL_LIMIT:-}" =~ ^[1-9][0-9]*$ ]] || \
+    die "FHE_VAL_LIMIT must be a positive integer"
+[[ -z "${FHE_OMP_THREADS:-}" || "${FHE_OMP_THREADS:-}" =~ ^[1-9][0-9]*$ ]] || \
+    die "FHE_OMP_THREADS must be a positive integer"
+if [[ -n "${FHE_OMP_THREADS:-}" ]]; then export OMP_NUM_THREADS="$FHE_OMP_THREADS"; fi
+if [[ "${FHE_OMP_PIN:-0}" == "1" ]]; then
+    export OMP_PROC_BIND=close OMP_PLACES=cores
+fi
 elapsed_seconds() {
     awk -v start="$1" -v end="$2" 'BEGIN {printf "%.3f", (end-start)/1000000000}'
 }
@@ -85,6 +100,10 @@ handgun_count="$(find "$DATASET/Handgun" -maxdepth 1 -type f \
     \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) | wc -l)"
 knife_count="$(find "$DATASET/Knife" -maxdepth 1 -type f \
     \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) | wc -l)"
+if [[ -n "${FHE_VAL_LIMIT:-}" ]]; then
+    if (( handgun_count > FHE_VAL_LIMIT )); then handgun_count="$FHE_VAL_LIMIT"; fi
+    if (( knife_count > FHE_VAL_LIMIT )); then knife_count="$FHE_VAL_LIMIT"; fi
+fi
 total_images=$((handgun_count + knife_count))
 (( total_images > 0 )) || die "Validation dataset is empty"
 
@@ -137,7 +156,7 @@ if [[ ! -s "$IMAGES_TSV" ]]; then
             printf '%s\t%s\t%s\n' "$relative" "$class_name" "$image" >> "$IMAGES_TSV"
         done < <(find "$DATASET/$class_name" -maxdepth 1 -type f \
             \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) \
-            -print0 | sort -z)
+            -print0 | sort -z | if [[ -n "${FHE_VAL_LIMIT:-}" ]]; then head -z -n "$FHE_VAL_LIMIT"; else cat; fi)
     done
 fi
 
@@ -290,6 +309,12 @@ while :; do
             "$encrypted_input" "$encrypted_result" "$encrypt_seconds" >> "$metadata"
     done
 
+    if [[ "${FHE_RUN_PROFILE:-1}" != "0" ]]; then
+        export FHE_PROFILE=1 FHE_PROFILE_DIR="$RUN_DIR/benchmark/batch-$batch_id"
+        export FHE_BENCHMARK_COMMIT FHE_BENCHMARK_BRANCH
+        FHE_BENCHMARK_COMMIT="$(git -C "$BACKEND" rev-parse HEAD 2>/dev/null || true)"
+        FHE_BENCHMARK_BRANCH="$(git -C "$BACKEND" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    fi
     inference_start_ns="$(date +%s%N)"
     (cd "$SERVER_ROOT/build"; FHE_BINARY_WEIGHTS=1 ./FHEServer infer_batch "$KEYSET" \
         "$manifest" "$checkpoint_dir" "$metrics" 1) 2>&1 | tee "$server_log"
@@ -321,3 +346,9 @@ average_amortized="$(awk -F, 'NR>1 {sum+=$10; n++} END {printf "%.3f", n?sum/n:0
     echo "Results CSV:     $RESULTS_CSV"
 } | tee "$SUMMARY"
 write_progress
+
+if [[ "${FHE_RUN_PROFILE:-1}" != "0" ]]; then
+    aggregate_arguments=("$RUN_DIR")
+    [[ -z "${FHE_BASELINE_RUN:-}" ]] || aggregate_arguments+=(--baseline "$FHE_BASELINE_RUN")
+    python3 "$SCRIPT_DIR/aggregate_benchmark.py" "${aggregate_arguments[@]}"
+fi

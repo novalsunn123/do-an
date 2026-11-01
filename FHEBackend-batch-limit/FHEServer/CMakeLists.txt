@@ -22,6 +22,7 @@ add_executable(FHEServer
         src/BatchPolicy.h
         src/BenchmarkReport.cpp
         src/BenchmarkReport.h
+        src/ConvolutionHelpers.h
         src/FHEController.cpp
         src/FHEController.h
         src/PackedWeights.cpp
@@ -84,4 +85,10 @@ if(BUILD_TESTING)
             src/BatchPolicy.h)
     target_include_directories(FHEServerBatchPolicyTest PRIVATE src)
     add_test(NAME FHEServerBatchPolicyTest COMMAND FHEServerBatchPolicyTest)
+
+    add_executable(FHEServerConvolutionHelpersTest
+            tests/ConvolutionHelpersTest.cpp
+            src/ConvolutionHelpers.h)
+    target_include_directories(FHEServerConvolutionHelpersTest PRIVATE src)
+    add_test(NAME FHEServerConvolutionHelpersTest COMMAND FHEServerConvolutionHelpersTest)
 endif()

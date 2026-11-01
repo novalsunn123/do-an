@@ -8,6 +8,10 @@
 #include <omp.h>
 #endif
 
+#include <functional>
+#include <sstream>
+
+#include "ConvolutionHelpers.h"
 #include "version.h"
 #include "Profiler.h"
 
@@ -500,6 +504,7 @@ void FHEController::clear_bootstrapping_and_rotation_keys(int bootstrap_num_slot
 
 void FHEController::clear_rotation_keys() {
     context->ClearEvalAutomorphismKeys();
+    plaintext_cache.clear();
     OperationProfiler::instance().setRotationKeySet("");
     OperationProfiler::instance().sampleResources("rotation_keys_cleared");
 }
@@ -541,6 +546,20 @@ Ptxt FHEController::encode(double val, int level, int plaintext_num_slots) {
     Ptxt p = context->MakeCKKSPackedPlaintext(vec, 1, level, nullptr, plaintext_num_slots);
     p->SetLength(plaintext_num_slots);
     return p;
+}
+
+Ptxt FHEController::cached_plaintext(const string& key, int level, int plaintext_num_slots,
+                                     const std::function<vector<double>()>& build) {
+    // Some mask builders read num_slots, so it is part of the identity of a plaintext.
+    const string full_key = key + "|level=" + to_string(level) + "|slots=" +
+                            to_string(plaintext_num_slots) + "|num_slots=" + to_string(num_slots);
+    bool created = false;
+    const Ptxt plaintext = plaintext_cache.getOrCreate(full_key, [&]() {
+        created = true;
+        return encode(build(), level, plaintext_num_slots);
+    });
+    OperationProfiler::instance().addCounter(created ? "plaintext_cache_miss" : "plaintext_cache_hit");
+    return plaintext;
 }
 
 Ctxt FHEController::encrypt(const vector<double> &vec, int level, int plaintext_num_slots) {
@@ -590,7 +609,12 @@ Ctxt FHEController::add(const Ctxt &c, const Ptxt &p) {
 }
 
 Ctxt FHEController::mult(const Ctxt &c1, double d) {
-    return mult(c1, encode(d, c1->GetLevel(), num_slots));
+    std::ostringstream key;
+    key << "scalar:" << std::hexfloat << d;
+    const Ptxt p = cached_plaintext(key.str(), c1->GetLevel(), num_slots, [&]() {
+        return vector<double>(static_cast<std::size_t>(num_slots), d);
+    });
+    return mult(c1, p);
 }
 
 Ctxt FHEController::mult(const Ctxt &c, const Ptxt& p) {
@@ -791,32 +815,14 @@ Ctxt FHEController::convbn_initial(const Ctxt &in, double scale, bool timing) {
     ProfiledConvolutionContext profiled_context(context, "initial_convolution");
     auto start = start_time();
 
-    vector<Ctxt> c_rotations;
-
-    int img_width = 32;
-    int padding = 1;
-
-    auto digits = profiled_context.EvalFastRotationPrecompute(in);
-
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits), -img_width ));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits), -img_width ));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(in);
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits), img_width));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits), img_width ));
+    const vector<Ctxt> c_rotations = conv_helpers::kernelRotations(
+        profiled_context, in, 32, context->GetCyclotomicOrder());
 
     Ptxt bias = encode(read_values_from_file("../weights/conv1bn1-bias.bin", scale), in->GetLevel(), 16384);
 
     Ctxt finalsum;
 
-    for (int j = 0; j < 16; j++) {
+    for (const int j : conv_helpers::channelOrder(16)) {
         vector<Ctxt> k_rows;
 
         for (int k = 0; k < 9; k++) {
@@ -836,13 +842,7 @@ Ctxt FHEController::convbn_initial(const Ctxt &in, double scale, bool timing) {
         res = profiled_context.EvalMult(res, mask_from_to(0, 1024, res->GetLevel()));
 
 
-        if (j == 0) {
-            finalsum = res->Clone();
-            finalsum = profiled_context.EvalRotate(finalsum, 1024);
-        } else {
-            finalsum = profiled_context.EvalAdd(finalsum, res);
-            finalsum = profiled_context.EvalRotate(finalsum, 1024);
-        }
+        conv_helpers::accumulateChannel(profiled_context, finalsum, res, 1024);
 
     }
 
@@ -864,34 +864,14 @@ Ctxt FHEController::convbn(const Ctxt &in, int layer, int n, double scale, bool 
         context, "layer1_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
     auto start = start_time();
 
-    vector<Ctxt> c_rotations;
-
-    int img_width = 32;
-    int padding = 1;
-
-    auto digits = profiled_context.EvalFastRotationPrecompute(in);
-
-    //TODO: combinations of rotations in order to perform only 8 rotations
-
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits), -img_width ));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits), -img_width ));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(in);
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits), img_width));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits), img_width ));
+    const vector<Ctxt> c_rotations = conv_helpers::kernelRotations(
+        profiled_context, in, 32, context->GetCyclotomicOrder());
 
     Ptxt bias = encode(read_values_from_file("../weights/layer" + to_string(layer) + "-conv" + to_string(n) + "bn" + to_string(n) + "-bias.bin", scale), in->GetLevel(), 16384);
 
     Ctxt finalsum;
 
-    for (int j = 0; j < 16; j++) {
+    for (const int j : conv_helpers::channelOrder(16)) {
         vector<Ctxt> k_rows;
 
         for (int k = 0; k < 9; k++) {
@@ -902,13 +882,7 @@ Ctxt FHEController::convbn(const Ctxt &in, int layer, int n, double scale, bool 
         }
 
         Ctxt sum = profiled_context.EvalAddMany(k_rows);
-        if (j == 0) {
-            finalsum = sum->Clone();
-            finalsum = profiled_context.EvalRotate(finalsum, -1024);
-        } else {
-            finalsum = profiled_context.EvalAdd(finalsum, sum);
-            finalsum = profiled_context.EvalRotate(finalsum, -1024);
-        }
+        conv_helpers::accumulateChannel(profiled_context, finalsum, sum, -1024);
 
     }
 
@@ -929,34 +903,14 @@ Ctxt FHEController::convbn2(const Ctxt &in, int layer, int n, double scale, bool
         context, "layer2_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
     auto start = start_time();
 
-    vector<Ctxt> c_rotations;
-
-    int img_width = 16;
-    int padding = 1;
-
-    auto digits = profiled_context.EvalFastRotationPrecompute(in);
-
-    //TODO: combinations of rotations in order to perform only 8 rotations
-
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits), -img_width ));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits), -img_width ));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(in);
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits), img_width));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits), img_width ));
+    const vector<Ctxt> c_rotations = conv_helpers::kernelRotations(
+        profiled_context, in, 16, context->GetCyclotomicOrder());
 
     Ptxt bias = encode(read_values_from_file("../weights/layer" + to_string(layer) + "-conv" + to_string(n) + "bn" + to_string(n) + "-bias.bin", scale), circuit_depth-2, 8192);
 
     Ctxt finalsum;
 
-    for (int j = 0; j < 32; j++) {
+    for (const int j : conv_helpers::channelOrder(32)) {
         vector<Ctxt> k_rows;
 
         for (int k = 0; k < 9; k++) {
@@ -967,13 +921,7 @@ Ctxt FHEController::convbn2(const Ctxt &in, int layer, int n, double scale, bool
         }
 
         Ctxt sum = profiled_context.EvalAddMany(k_rows);
-        if (j == 0) {
-            finalsum = sum->Clone();
-            finalsum = profiled_context.EvalRotate(finalsum, -256);
-        } else {
-            finalsum = profiled_context.EvalAdd(finalsum, sum);
-            finalsum = profiled_context.EvalRotate(finalsum, -256);
-        }
+        conv_helpers::accumulateChannel(profiled_context, finalsum, sum, -256);
 
     }
 
@@ -994,34 +942,14 @@ Ctxt FHEController::convbn3(const Ctxt &in, int layer, int n, double scale, bool
         context, "layer3_convbn_block_" + to_string(layer) + "_conv_" + to_string(n));
     auto start = start_time();
 
-    vector<Ctxt> c_rotations;
-
-    int img_width = 8;
-    int padding = 1;
-
-    auto digits = profiled_context.EvalFastRotationPrecompute(in);
-
-    //TODO: combinations of rotations in order to perform only 8 rotations
-
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits), -img_width ));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits), -img_width ));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(in);
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits), img_width));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits), img_width ));
+    const vector<Ctxt> c_rotations = conv_helpers::kernelRotations(
+        profiled_context, in, 8, context->GetCyclotomicOrder());
 
     Ptxt bias = encode(read_values_from_file("../weights/layer" + to_string(layer) + "-conv" + to_string(n) + "bn" + to_string(n) + "-bias.bin", scale), c_rotations[0]->GetLevel(), 4096);
 
     Ctxt finalsum;
 
-    for (int j = 0; j < 64; j++) {
+    for (const int j : conv_helpers::channelOrder(64)) {
         vector<Ctxt> k_rows;
 
         for (int k = 0; k < 9; k++) {
@@ -1032,13 +960,7 @@ Ctxt FHEController::convbn3(const Ctxt &in, int layer, int n, double scale, bool
         }
 
         Ctxt sum = profiled_context.EvalAddMany(k_rows);
-        if (j == 0) {
-            finalsum = sum->Clone();
-            finalsum = profiled_context.EvalRotate(finalsum, -64);
-        } else {
-            finalsum = profiled_context.EvalAdd(finalsum, sum);
-            finalsum = profiled_context.EvalRotate(finalsum, -64);
-        }
+        conv_helpers::accumulateChannel(profiled_context, finalsum, sum, -64);
 
     }
 
@@ -1059,26 +981,8 @@ vector<Ctxt> FHEController::convbn1632sx(const Ctxt &in, int layer, int n, doubl
         context, "layer2_transition_main_conv_" + to_string(n));
     auto start = start_time();
 
-    vector<Ctxt> c_rotations;
-
-    int img_width = 32;
-    int padding = 1;
-
-    auto digits = profiled_context.EvalFastRotationPrecompute(in);
-
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -(img_width), context->GetCyclotomicOrder(), digits), -padding));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -(img_width), context->GetCyclotomicOrder(), digits), padding));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(in);
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, (img_width), context->GetCyclotomicOrder(), digits), -padding));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, (img_width), context->GetCyclotomicOrder(), digits), padding));
+    const vector<Ctxt> c_rotations = conv_helpers::kernelRotations(
+        profiled_context, in, 32, context->GetCyclotomicOrder());
 
     vector<Ctxt> applied_filters16;
     vector<Ctxt> applied_filters32;
@@ -1090,7 +994,7 @@ vector<Ctxt> FHEController::convbn1632sx(const Ctxt &in, int layer, int n, doubl
     Ctxt finalSum016;
     Ctxt finalSum1632;
 
-    for (int j = 0; j < 16; j++) {
+    for (const int j : conv_helpers::channelOrder(16)) {
         vector<Ctxt> k_rows016;
         vector<Ctxt> k_rows1632;
 
@@ -1107,17 +1011,8 @@ vector<Ctxt> FHEController::convbn1632sx(const Ctxt &in, int layer, int n, doubl
         Ctxt sum016 = profiled_context.EvalAddMany(k_rows016);
         Ctxt sum1632 = profiled_context.EvalAddMany(k_rows1632);
 
-        if (j == 0) {
-            finalSum016 = sum016->Clone();
-            finalSum016 = profiled_context.EvalRotate(finalSum016, -1024);
-            finalSum1632 = sum1632->Clone();
-            finalSum1632 = profiled_context.EvalRotate(finalSum1632, -1024);
-        } else {
-            finalSum016 = profiled_context.EvalAdd(finalSum016, sum016);
-            finalSum016 = profiled_context.EvalRotate(finalSum016, -1024);
-            finalSum1632 = profiled_context.EvalAdd(finalSum1632, sum1632);
-            finalSum1632 = profiled_context.EvalRotate(finalSum1632, -1024);
-        }
+        conv_helpers::accumulateChannel(profiled_context, finalSum016, sum016, -1024);
+        conv_helpers::accumulateChannel(profiled_context, finalSum1632, sum1632, -1024);
 
     }
 
@@ -1148,7 +1043,7 @@ vector<Ctxt> FHEController::convbn1632dx(const Ctxt &in, int layer, int n, doubl
     Ctxt finalSum016;
     Ctxt finalSum1632;
 
-    for (int j = 0; j < 16; j++) {
+    for (const int j : conv_helpers::channelOrder(16)) {
         vector<Ctxt> k_rows016;
         vector<Ctxt> k_rows1632;
 
@@ -1164,17 +1059,8 @@ vector<Ctxt> FHEController::convbn1632dx(const Ctxt &in, int layer, int n, doubl
         Ctxt sum016 = profiled_context.EvalAddMany(k_rows016);
         Ctxt sum1632 = profiled_context.EvalAddMany(k_rows1632);
 
-        if (j == 0) {
-            finalSum016 = sum016->Clone();
-            finalSum016 = profiled_context.EvalRotate(finalSum016, -1024);
-            finalSum1632 = sum1632->Clone();
-            finalSum1632 = profiled_context.EvalRotate(finalSum1632, -1024);
-        } else {
-            finalSum016 = profiled_context.EvalAdd(finalSum016, sum016);
-            finalSum016 = profiled_context.EvalRotate(finalSum016, -1024);
-            finalSum1632 = profiled_context.EvalAdd(finalSum1632, sum1632);
-            finalSum1632 = profiled_context.EvalRotate(finalSum1632, -1024);
-        }
+        conv_helpers::accumulateChannel(profiled_context, finalSum016, sum016, -1024);
+        conv_helpers::accumulateChannel(profiled_context, finalSum1632, sum1632, -1024);
 
     }
 
@@ -1196,26 +1082,8 @@ vector<Ctxt> FHEController::convbn3264sx(const Ctxt &in, int layer, int n, doubl
         context, "layer3_transition_main_conv_" + to_string(n));
     auto start = start_time();
 
-    vector<Ctxt> c_rotations;
-
-    int img_width = 16;
-    int padding = 1;
-
-    auto digits = profiled_context.EvalFastRotationPrecompute(in);
-
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -(img_width), context->GetCyclotomicOrder(), digits), -padding));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, -(img_width), context->GetCyclotomicOrder(), digits), padding));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, -padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(in);
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, padding, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, (img_width), context->GetCyclotomicOrder(), digits), -padding));
-    c_rotations.push_back(profiled_context.EvalFastRotation(in, img_width, context->GetCyclotomicOrder(), digits));
-    c_rotations.push_back(
-            profiled_context.EvalRotate(profiled_context.EvalFastRotation(in, (img_width), context->GetCyclotomicOrder(), digits), padding));
+    const vector<Ctxt> c_rotations = conv_helpers::kernelRotations(
+        profiled_context, in, 16, context->GetCyclotomicOrder());
 
     vector<Ctxt> applied_filters32;
     vector<Ctxt> applied_filters64;
@@ -1227,7 +1095,7 @@ vector<Ctxt> FHEController::convbn3264sx(const Ctxt &in, int layer, int n, doubl
     Ctxt finalSum032;
     Ctxt finalSum3264;
 
-    for (int j = 0; j < 32; j++) {
+    for (const int j : conv_helpers::channelOrder(32)) {
         vector<Ctxt> k_rows032;
         vector<Ctxt> k_rows3264;
 
@@ -1244,17 +1112,8 @@ vector<Ctxt> FHEController::convbn3264sx(const Ctxt &in, int layer, int n, doubl
         Ctxt sum032 = profiled_context.EvalAddMany(k_rows032);
         Ctxt sum3264 = profiled_context.EvalAddMany(k_rows3264);
 
-        if (j == 0) {
-            finalSum032 = sum032->Clone();
-            finalSum032 = profiled_context.EvalRotate(finalSum032, -256);
-            finalSum3264 = sum3264->Clone();
-            finalSum3264 = profiled_context.EvalRotate(finalSum3264, -256);
-        } else {
-            finalSum032 = profiled_context.EvalAdd(finalSum032, sum032);
-            finalSum032 = profiled_context.EvalRotate(finalSum032, -256);
-            finalSum3264 = profiled_context.EvalAdd(finalSum3264, sum3264);
-            finalSum3264 = profiled_context.EvalRotate(finalSum3264, -256);
-        }
+        conv_helpers::accumulateChannel(profiled_context, finalSum032, sum032, -256);
+        conv_helpers::accumulateChannel(profiled_context, finalSum3264, sum3264, -256);
 
     }
 
@@ -1285,7 +1144,7 @@ vector<Ctxt> FHEController::convbn3264dx(const Ctxt &in, int layer, int n, doubl
     Ctxt finalSum032;
     Ctxt finalSum3264;
 
-    for (int j = 0; j < 32; j++) {
+    for (const int j : conv_helpers::channelOrder(32)) {
         vector<Ctxt> k_rows032;
         vector<Ctxt> k_rows3264;
 
@@ -1301,17 +1160,8 @@ vector<Ctxt> FHEController::convbn3264dx(const Ctxt &in, int layer, int n, doubl
         Ctxt sum032 = profiled_context.EvalAddMany(k_rows032);
         Ctxt sum3264 = profiled_context.EvalAddMany(k_rows3264);
 
-        if (j == 0) {
-            finalSum032 = sum032->Clone();
-            finalSum032 = profiled_context.EvalRotate(finalSum032, -256);
-            finalSum3264 = sum3264->Clone();
-            finalSum3264 = profiled_context.EvalRotate(finalSum3264, -256);
-        } else {
-            finalSum032 = profiled_context.EvalAdd(finalSum032, sum032);
-            finalSum032 = profiled_context.EvalRotate(finalSum032, -256);
-            finalSum3264 = profiled_context.EvalAdd(finalSum3264, sum3264);
-            finalSum3264 = profiled_context.EvalRotate(finalSum3264, -256);
-        }
+        conv_helpers::accumulateChannel(profiled_context, finalSum032, sum032, -256);
+        conv_helpers::accumulateChannel(profiled_context, finalSum3264, sum3264, -256);
 
     }
 
@@ -1345,7 +1195,7 @@ Ctxt FHEController::downsample1024to256(const Ctxt &c1, const Ctxt &c2) {
     fullpack = mult(add(fullpack, profiled_rotate(fullpack, 4)), gen_mask(8, fullpack->GetLevel()));
     fullpack = add(fullpack, profiled_rotate(fullpack, 8));
 
-    Ctxt downsampledrows = encrypt({0});
+    Ctxt downsampledrows;
 
 
     /*
@@ -1353,7 +1203,7 @@ Ctxt FHEController::downsample1024to256(const Ctxt &c1, const Ctxt &c2) {
      */
     for (int i = 0; i < 16; i++) {
         Ctxt masked = mult(fullpack, mask_first_n_mod(16, 1024, i, fullpack->GetLevel()));
-        downsampledrows = add(downsampledrows, masked);
+        downsampledrows = i == 0 ? masked : add(downsampledrows, masked);
         if (i < 15) {
             fullpack = profiled_rotate(fullpack, 64 - 16); //Si può fare fast
         }
@@ -1362,10 +1212,10 @@ Ctxt FHEController::downsample1024to256(const Ctxt &c1, const Ctxt &c2) {
     /*
      * Lastly, the channels
      */
-    Ctxt downsampledchannels = encrypt({0});
+    Ctxt downsampledchannels;
     for (int i = 0; i < 32; i++) {
         Ctxt masked = mult(downsampledrows, mask_channel(i, downsampledrows->GetLevel()));
-        downsampledchannels = add(downsampledchannels, masked);
+        downsampledchannels = i == 0 ? masked : add(downsampledchannels, masked);
         downsampledchannels = profiled_rotate(downsampledchannels, -(1024 - 256));
     }
 
@@ -1397,11 +1247,11 @@ Ctxt FHEController::downsample256to64(const Ctxt &c1, const Ctxt &c2) {
     fullpack = mult(add(fullpack, profiled_rotate(profiled_rotate(fullpack, 1), 1)), gen_mask(4, fullpack->GetLevel()));
     fullpack = add(fullpack, profiled_rotate(fullpack, 4));
 
-    Ctxt downsampledrows = encrypt({0});
+    Ctxt downsampledrows;
 
     for (int i = 0; i < 32; i++) {
         Ctxt masked = mult(fullpack, mask_first_n_mod2(8, 256, i, fullpack->GetLevel()));
-        downsampledrows = add(downsampledrows, masked);
+        downsampledrows = i == 0 ? masked : add(downsampledrows, masked);
         if (i < 31) {
             fullpack = profiled_rotate(fullpack, 32 - 8);
         }
@@ -1411,11 +1261,11 @@ Ctxt FHEController::downsample256to64(const Ctxt &c1, const Ctxt &c2) {
     //Qua e giusto
     //exit(1);
 
-    Ctxt downsampledchannels = encrypt({0});
+    Ctxt downsampledchannels;
     for (int i = 0; i < 64; i++) {
         //N.B. se ruoto downsampledrows posso farle fast
         Ctxt masked = mult(downsampledrows, mask_channel_2(i, downsampledrows->GetLevel()));
-        downsampledchannels = add(downsampledchannels, masked);
+        downsampledchannels = i == 0 ? masked : add(downsampledchannels, masked);
         downsampledchannels = profiled_rotate(downsampledchannels, -(256 - 64));
     }
 
@@ -1661,167 +1511,185 @@ Ctxt FHEController::convbnV2(const Ctxt &in, int layer, int n, double scale, boo
 }
 
 Ptxt FHEController::gen_mask(int n, int level) {
-    vector<double> mask;
+    return cached_plaintext(string("gen_mask:") + to_string(n), level, num_slots, [&]() {
+        vector<double> mask;
 
-    int copy_interval = n;
+        int copy_interval = n;
 
-    for (int i = 0; i < num_slots; i++) {
-        if (copy_interval > 0) {
-            mask.push_back(1);
-        } else {
-            mask.push_back(0);
+        for (int i = 0; i < num_slots; i++) {
+            if (copy_interval > 0) {
+                mask.push_back(1);
+            } else {
+                mask.push_back(0);
+            }
+
+            copy_interval--;
+
+            if (copy_interval <= -n) {
+                copy_interval = n;
+            }
         }
 
-        copy_interval--;
-
-        if (copy_interval <= -n) {
-            copy_interval = n;
-        }
-    }
-
-    return encode(mask, level, num_slots);
+        return mask;
+    });
 }
 
 Ptxt FHEController::mask_first_n(int n, int level) {
-    vector<double> mask;
+    return cached_plaintext(string("mask_first_n:") + to_string(n), level, num_slots, [&]() {
+        vector<double> mask;
 
-    for (int i = 0; i < num_slots; i++) {
-        if (i < n) {
-            mask.push_back(1);
-        } else {
-            mask.push_back(0);
+        for (int i = 0; i < num_slots; i++) {
+            if (i < n) {
+                mask.push_back(1);
+            } else {
+                mask.push_back(0);
+            }
         }
-    }
 
-    return encode(mask, level, num_slots);
+        return mask;
+    });
 }
 
 Ptxt FHEController::mask_second_n(int n, int level) {
-    vector<double> mask;
+    return cached_plaintext(string("mask_second_n:") + to_string(n), level, num_slots, [&]() {
+        vector<double> mask;
 
-    for (int i = 0; i < num_slots; i++) {
-        if (i >= n) {
-            mask.push_back(1);
-        } else {
-            mask.push_back(0);
+        for (int i = 0; i < num_slots; i++) {
+            if (i >= n) {
+                mask.push_back(1);
+            } else {
+                mask.push_back(0);
+            }
         }
-    }
 
-    return encode(mask, level, num_slots);
+        return mask;
+    });
 }
 
 Ptxt FHEController::mask_first_n_mod(int n, int padding, int pos, int level) {
-    vector<double> mask;
-    for (int i = 0; i < 32; i++) {
-        for (int j = 0; j < (pos * n); j++) {
-            mask.push_back(0);
+    return cached_plaintext(string("mask_first_n_mod:") + to_string(n) + ":" + to_string(padding) + ":" + to_string(pos), level, 16384 * 2, [&]() {
+        vector<double> mask;
+        for (int i = 0; i < 32; i++) {
+            for (int j = 0; j < (pos * n); j++) {
+                mask.push_back(0);
+            }
+            for (int j = 0; j < n; j++) {
+                mask.push_back(1);
+            }
+            for (int j = 0; j < (padding - n - (pos * n)); j++) {
+                mask.push_back(0);
+            }
         }
-        for (int j = 0; j < n; j++) {
-            mask.push_back(1);
-        }
-        for (int j = 0; j < (padding - n - (pos * n)); j++) {
-            mask.push_back(0);
-        }
-    }
 
-    return encode(mask, level, 16384 * 2);
+        return mask;
+    });
 }
 
 Ptxt FHEController::mask_first_n_mod2(int n, int padding, int pos, int level) {
-    vector<double> mask;
-    for (int i = 0; i < 64; i++) {
-        for (int j = 0; j < (pos * n); j++) {
-            mask.push_back(0);
+    return cached_plaintext(string("mask_first_n_mod2:") + to_string(n) + ":" + to_string(padding) + ":" + to_string(pos), level, 8192 * 2, [&]() {
+        vector<double> mask;
+        for (int i = 0; i < 64; i++) {
+            for (int j = 0; j < (pos * n); j++) {
+                mask.push_back(0);
+            }
+            for (int j = 0; j < n; j++) {
+                mask.push_back(1);
+            }
+            for (int j = 0; j < (padding - n - (pos * n)); j++) {
+                mask.push_back(0);
+            }
         }
-        for (int j = 0; j < n; j++) {
-            mask.push_back(1);
-        }
-        for (int j = 0; j < (padding - n - (pos * n)); j++) {
-            mask.push_back(0);
-        }
-    }
 
-    return encode(mask, level, 8192 * 2);
+        return mask;
+    });
 }
 
 Ptxt FHEController::mask_channel(int n, int level) {
-    vector<double> mask;
+    return cached_plaintext(string("mask_channel:") + to_string(n), level, 16384 * 2, [&]() {
+        vector<double> mask;
 
-    for (int i = 0; i < n; i++) {
-        for (int j = 0; j < 1024; j++) {
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < 1024; j++) {
+                mask.push_back(0);
+            }
+        }
+
+        for (int i = 0; i < 256; i++) {
+            mask.push_back(1);
+        }
+
+        for (int i = 0; i < 1024 - 256; i++) {
             mask.push_back(0);
         }
-    }
 
-    for (int i = 0; i < 256; i++) {
-        mask.push_back(1);
-    }
-
-    for (int i = 0; i < 1024 - 256; i++) {
-        mask.push_back(0);
-    }
-
-    for (int i = 0; i < 31 - n; i++) {
-        for (int j = 0; j < 1024; j++) {
-            mask.push_back(0);
+        for (int i = 0; i < 31 - n; i++) {
+            for (int j = 0; j < 1024; j++) {
+                mask.push_back(0);
+            }
         }
-    }
 
-    return encode(mask, level, 16384 * 2);
+        return mask;
+    });
 }
 
 Ptxt FHEController::mask_channel_2(int n, int level) {
-    vector<double> mask;
+    return cached_plaintext(string("mask_channel_2:") + to_string(n), level, 8192 * 2, [&]() {
+        vector<double> mask;
 
-    for (int i = 0; i < n; i++) {
-        for (int j = 0; j < 256; j++) {
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < 256; j++) {
+                mask.push_back(0);
+            }
+        }
+
+        for (int i = 0; i < 64; i++) {
+            mask.push_back(1);
+        }
+
+        for (int i = 0; i < 256 - 64; i++) {
             mask.push_back(0);
         }
-    }
 
-    for (int i = 0; i < 64; i++) {
-        mask.push_back(1);
-    }
-
-    for (int i = 0; i < 256 - 64; i++) {
-        mask.push_back(0);
-    }
-
-    for (int i = 0; i < 63 - n; i++) {
-        for (int j = 0; j < 256; j++) {
-            mask.push_back(0);
+        for (int i = 0; i < 63 - n; i++) {
+            for (int j = 0; j < 256; j++) {
+                mask.push_back(0);
+            }
         }
-    }
 
-    return encode(mask, level, 8192 * 2);
+        return mask;
+    });
 }
 
 Ptxt FHEController::mask_mod(int n, int level, double custom_val) {
-    vector<double> vec;
+    return cached_plaintext(string("mask_mod:") + to_string(n) + ":" + to_string(custom_val), level, num_slots, [&]() {
+        vector<double> vec;
 
-    for (int i = 0; i < num_slots; i++) {
-        if (i % n == 0) {
-            vec.push_back(custom_val);
-        } else {
-            vec.push_back(0);
+        for (int i = 0; i < num_slots; i++) {
+            if (i % n == 0) {
+                vec.push_back(custom_val);
+            } else {
+                vec.push_back(0);
+            }
         }
-    }
 
-    return encode(vec, level, num_slots);
+        return vec;
+    });
 }
 
 Ptxt FHEController::mask_from_to(int from, int to, int level) {
-    vector<double> vec;
+    return cached_plaintext(string("mask_from_to:") + to_string(from) + ":" + to_string(to), level, num_slots, [&]() {
+        vector<double> vec;
 
-    for (int i = 0; i < num_slots; i++) {
-        if (i >= from && i < to) {
-            vec.push_back(1);
-        } else {
-            vec.push_back(0);
+        for (int i = 0; i < num_slots; i++) {
+            if (i >= from && i < to) {
+                vec.push_back(1);
+            } else {
+                vec.push_back(0);
+            }
         }
-    }
 
-    return encode(vec, level, num_slots);
+        return vec;
+    });
 }
 
 void FHEController::bootstrap_precision(const Ctxt &c) {

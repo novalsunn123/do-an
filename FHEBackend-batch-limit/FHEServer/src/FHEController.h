@@ -11,8 +11,10 @@
 #include "ciphertext-ser.h"
 #include "cryptocontext-ser.h"
 #include "key/key-ser.h"
+#include <functional>
 #include <thread>
 
+#include "ConvolutionHelpers.h"
 #include "Utils.h"
 
 using namespace lbcrypto;
@@ -139,8 +141,14 @@ public:
     string parameters_folder = "NO_FOLDER";
 
 private:
+    // Reuses encodings for the current key stage. EvalMult copies the plaintext element, so an
+    // entry can be shared by every ciphertext at the same level. Cleared with the rotation keys.
+    Ptxt cached_plaintext(const string& key, int level, int plaintext_num_slots,
+                          const std::function<vector<double>()>& build);
+
     KeyPair<DCRTPoly> key_pair;
     vector<uint32_t> level_budget = {4, 4};
+    conv_helpers::KeyedCache<Ptxt> plaintext_cache;
 
 
 };

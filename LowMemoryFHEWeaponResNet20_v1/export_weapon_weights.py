@@ -16,7 +16,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent
 TRAINING_ROOT = PROJECT_ROOT / "training"
 CHECKPOINT = TRAINING_ROOT / "outputs" / "best.pt"
-ORIGINAL_NOTEBOOK = Path("/root/HE/LowMemoryFHEWeaponResNet20_v1/notebooks/Algorithm 2 - Exporting Weights.ipynb")
+ORIGINAL_NOTEBOOK = PROJECT_ROOT / "notebooks" / "Algorithm 2 - Exporting Weights.ipynb"
 
 
 def notebook_code(path: Path) -> str:

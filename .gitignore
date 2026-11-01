@@ -1,0 +1,40 @@
+# Git/GitHub metadata lồng nhau
+**/.git/
+**/.github/
+
+# Build và cache
+**/build/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.cache/
+*.o
+*.a
+*.so
+*.pyc
+
+# FHE keys và runtime artifacts
+**/keys_exp*/
+**/server_keys_exp*/
+**/ciphertexts/
+**/results/
+**/runtime/
+**/checkpoints/
+
+# Model artifacts được export/sinh lại
+**/weights/
+*.bin
+
+# Log và trạng thái tiến trình
+*.log
+*.pid
+*.lock
+nohup.out
+core
+core.*
+
+# Báo cáo sweep/training sinh tự động
+**/fhe_sweep_results/
+
+# Cấu hình Claude Code cục bộ
+**/.claude/settings.local.json

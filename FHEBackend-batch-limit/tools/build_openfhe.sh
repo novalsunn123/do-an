@@ -49,4 +49,9 @@ if [[ "$PROFILE" == "optimized" ]]; then
 fi
 cmake --build "$BUILD_DIR" --parallel "$(nproc)"
 cmake --install "$BUILD_DIR"
+if [[ "$PROFILE" == "optimized" ]]; then
+    # OpenFHE's exported config links "-ltcmalloc", but the library is installed as
+    # libtcmalloc_minimal. Without this link, building FHEServer fails with "cannot find -ltcmalloc".
+    ln -sf libtcmalloc_minimal.so "$PREFIX/lib/libtcmalloc.so"
+fi
 echo "Installed $PROFILE OpenFHE build to $PREFIX"

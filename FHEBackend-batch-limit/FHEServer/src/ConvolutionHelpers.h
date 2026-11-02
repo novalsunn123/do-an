@@ -2,6 +2,7 @@
 #define FHESERVER_CONVOLUTION_HELPERS_H
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -61,21 +62,35 @@ void accumulateChannel(Context& context, Ciphertext& total, const Ciphertext& ch
     total = total ? context.EvalAdd(context.EvalRotate(total, step), channel) : channel;
 }
 
-// String-keyed cache of values that are expensive to build. Not thread-safe.
+// String-keyed cache of values that are expensive to build. Safe to call from several threads:
+// the builder runs outside the lock, and if two threads build the same key the first one stored
+// wins, so every caller sees one value per key. clear() must not race with getOrCreate().
 template <typename Value>
 class KeyedCache {
 public:
     template <typename Builder>
     Value getOrCreate(const std::string& key, Builder&& build) {
-        const auto found = entries_.find(key);
-        if (found != entries_.end()) return found->second;
-        return entries_.emplace(key, std::forward<Builder>(build)()).first->second;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto found = entries_.find(key);
+            if (found != entries_.end()) return found->second;
+        }
+        Value built = std::forward<Builder>(build)();
+        std::lock_guard<std::mutex> lock(mutex_);
+        return entries_.emplace(key, std::move(built)).first->second;
     }
 
-    void clear() { entries_.clear(); }
-    std::size_t size() const { return entries_.size(); }
+    void clear() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        entries_.clear();
+    }
+    std::size_t size() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return entries_.size();
+    }
 
 private:
+    mutable std::mutex mutex_;
     std::unordered_map<std::string, Value> entries_;
 };
 

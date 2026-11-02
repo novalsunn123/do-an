@@ -1,3 +1,5 @@
+#include <atomic>
+#include <cstdlib>
 #include <iostream>
 #include <filesystem>
 #include <fstream>
@@ -8,6 +10,7 @@
 
 #include "BatchPolicy.h"
 #include "FHEController.h"
+#include "ParallelImages.h"
 #include "Profiler.h"
 
 #define GREEN_TEXT "\033[1;32m"
@@ -234,6 +237,42 @@ void removeDownsampled(const BatchJob& job, const string& prefix) {
     removeCheckpoint(job.checkpoint_directory / (prefix + "-sx.bin"));
     removeCheckpoint(job.checkpoint_directory / (prefix + "-dx.bin"));
 }
+std::mutex console_mutex;
+
+void logLine(const string& text) {
+    std::lock_guard<std::mutex> lock(console_mutex);
+    cout << text << endl;
+}
+
+string formatSeconds(double seconds) {
+    ostringstream text;
+    text << fixed << setprecision(3) << seconds;
+    return text.str();
+}
+
+// Runs one stage for every image, possibly on several workers, and records how long the stage
+// took on the wall clock and how long the images took in total. Their ratio is the speed-up.
+template <typename Work>
+void runStage(const string& name, vector<BatchJob>& jobs,
+              const parallel_images::Config& config, Work&& work) {
+    OperationProfiler& profiler = OperationProfiler::instance();
+    profiler.setStage(name);
+    vector<double> image_seconds(jobs.size(), 0.0);
+    const auto started = steady_clock::now();
+    parallel_images::forEach(jobs.size(), config, [&](size_t position) {
+        const auto image_started = steady_clock::now();
+        work(jobs[position]);
+        image_seconds[position] = elapsedSeconds(image_started);
+    });
+    const double wall = elapsedSeconds(started);
+    double summed = 0.0;
+    for (const double value : image_seconds) summed += value;
+    profiler.setMetadata("stage_wall_seconds." + name, formatSeconds(wall));
+    profiler.setMetadata("stage_image_seconds_sum." + name, formatSeconds(summed));
+    logLine("[stage " + name + "] wall " + formatSeconds(wall) + " s, images summed " +
+            formatSeconds(summed) + " s, workers " + to_string(config.workers));
+    profiler.sampleResources("stage_end_" + name);
+}
 }  // namespace
 
 void executeResNet20Batch() {
@@ -250,100 +289,116 @@ void executeResNet20Batch() {
     }
     for (const auto& job : jobs) filesystem::create_directories(job.checkpoint_directory);
 
+    const parallel_images::Config parallel = parallel_images::configFromEnvironment(jobs.size());
     if (verbose >= 0) {
         cout << "Encrypted ResNet20 staged batch started for " << jobs.size()
              << " images (configured maximum: " << max_images << ")." << endl;
+        cout << "Images processed at once: " << parallel.workers;
+        if (parallel.workers > 1) cout << " (OpenMP threads per image: " << parallel.inner_threads << ")";
+        cout << endl;
     }
     const auto batch_started = steady_clock::now();
     OperationProfiler& profiler = OperationProfiler::instance();
     profiler.setMetadata("mode", "infer_batch");
     profiler.setMetadata("batch_images", to_string(jobs.size()));
+    profiler.setMetadata("image_parallel_workers", to_string(parallel.workers));
+    profiler.setMetadata("image_inner_threads",
+                         parallel.workers > 1 ? to_string(parallel.inner_threads) : "default");
+    for (const char* name : {"OMP_NUM_THREADS", "OMP_PROC_BIND", "OMP_PLACES", "GOMP_CPU_AFFINITY"}) {
+        const char* value = getenv(name);
+        profiler.setMetadata(string("env.") + name, value == nullptr ? "unset" : value);
+    }
     ProfileScope circuit_profile("pipeline", "fhe_circuit", "Batch", "");
 
+    profiler.setStage("load_keys_layer1");
     controller.load_bootstrapping_and_rotation_keys("rotations-layer1.bin", 16384, verbose > 1);
+    profiler.sampleResources("keys_loaded_layer1");
 
-    for (auto& job : jobs) {
+    runStage("layer1", jobs, parallel, [&](BatchJob& job) {
         const auto started = steady_clock::now();
         Ctxt input = deserializeCiphertext(job.input, "batch_encrypted_input_deserialization");
         Ctxt result = layer1(initial_layer(input));
         serializeCiphertext(job.checkpoint_directory / "layer1.bin", result,
                             "batch_layer1_serialization");
         job.layer1_seconds += elapsedSeconds(started);
-        cout << "[batch " << job.index << '/' << jobs.size() << "] layer1 complete" << endl;
-    }
-    profiler.sampleResources("stage_end_layer1");
+        logLine("[batch " + to_string(job.index) + '/' + to_string(jobs.size()) + "] layer1 complete");
+    });
 
-    for (auto& job : jobs) {
+    runStage("layer2_transition_prepare", jobs, parallel, [&](BatchJob& job) {
         const auto started = steady_clock::now();
         Ctxt input = deserializeCiphertext(job.checkpoint_directory / "layer1.bin",
                                            "batch_layer1_deserialization");
         saveTransition(job, "layer2-transition", prepare_layer2_transition(input));
         removeCheckpoint(job.checkpoint_directory / "layer1.bin");
         job.layer2_seconds += elapsedSeconds(started);
-    }
-    profiler.sampleResources("stage_end_layer2_transition_prepare");
+    });
 
+    profiler.setStage("load_keys_layer2_downsample");
     controller.clear_bootstrapping_and_rotation_keys(16384);
     controller.load_rotation_keys("rotations-layer2-downsample.bin", verbose > 1);
-    for (auto& job : jobs) {
+    profiler.sampleResources("keys_loaded_layer2_downsample");
+    runStage("layer2_downsample", jobs, parallel, [&](BatchJob& job) {
         const auto started = steady_clock::now();
         saveDownsampled(job, "layer2-downsampled",
                         downsample_layer2_transition(loadTransition(job, "layer2-transition")));
         removeTransition(job, "layer2-transition");
         job.layer2_seconds += elapsedSeconds(started);
-    }
-    profiler.sampleResources("stage_end_layer2_downsample");
+    });
 
+    profiler.setStage("load_keys_layer2");
     controller.clear_rotation_keys();
     controller.load_bootstrapping_and_rotation_keys("rotations-layer2.bin", 8192, verbose > 1);
-    for (auto& job : jobs) {
+    profiler.sampleResources("keys_loaded_layer2");
+    runStage("layer2", jobs, parallel, [&](BatchJob& job) {
         const auto started = steady_clock::now();
         Ctxt result = finish_layer2(loadDownsampled(job, "layer2-downsampled"));
         serializeCiphertext(job.checkpoint_directory / "layer2.bin", result,
                             "batch_layer2_serialization");
         removeDownsampled(job, "layer2-downsampled");
         job.layer2_seconds += elapsedSeconds(started);
-        cout << "[batch " << job.index << '/' << jobs.size() << "] layer2 complete" << endl;
-    }
-    profiler.sampleResources("stage_end_layer2");
+        logLine("[batch " + to_string(job.index) + '/' + to_string(jobs.size()) + "] layer2 complete");
+    });
 
-    for (auto& job : jobs) {
+    runStage("layer3_transition_prepare", jobs, parallel, [&](BatchJob& job) {
         const auto started = steady_clock::now();
         Ctxt input = deserializeCiphertext(job.checkpoint_directory / "layer2.bin",
                                            "batch_layer2_deserialization");
         saveTransition(job, "layer3-transition", prepare_layer3_transition(input));
         removeCheckpoint(job.checkpoint_directory / "layer2.bin");
         job.layer3_seconds += elapsedSeconds(started);
-    }
-    profiler.sampleResources("stage_end_layer3_transition_prepare");
+    });
 
+    profiler.setStage("load_keys_layer3_downsample");
     controller.clear_bootstrapping_and_rotation_keys(8192);
     controller.load_rotation_keys("rotations-layer3-downsample.bin", verbose > 1);
-    for (auto& job : jobs) {
+    profiler.sampleResources("keys_loaded_layer3_downsample");
+    runStage("layer3_downsample", jobs, parallel, [&](BatchJob& job) {
         const auto started = steady_clock::now();
         saveDownsampled(job, "layer3-downsampled",
                         downsample_layer3_transition(loadTransition(job, "layer3-transition")));
         removeTransition(job, "layer3-transition");
         job.layer3_seconds += elapsedSeconds(started);
-    }
-    profiler.sampleResources("stage_end_layer3_downsample");
+    });
 
+    profiler.setStage("load_keys_layer3");
     controller.clear_rotation_keys();
     controller.load_bootstrapping_and_rotation_keys("rotations-layer3.bin", 4096, verbose > 1);
-    for (auto& job : jobs) {
+    profiler.sampleResources("keys_loaded_layer3");
+    runStage("layer3", jobs, parallel, [&](BatchJob& job) {
         const auto started = steady_clock::now();
         Ctxt result = finish_layer3(loadDownsampled(job, "layer3-downsampled"));
         serializeCiphertext(job.checkpoint_directory / "layer3.bin", result,
                             "batch_layer3_serialization");
         removeDownsampled(job, "layer3-downsampled");
         job.layer3_seconds += elapsedSeconds(started);
-        cout << "[batch " << job.index << '/' << jobs.size() << "] layer3 complete" << endl;
-    }
-    profiler.sampleResources("stage_end_layer3");
+        logLine("[batch " + to_string(job.index) + '/' + to_string(jobs.size()) + "] layer3 complete");
+    });
 
+    profiler.setStage("load_keys_final");
     controller.clear_bootstrapping_and_rotation_keys(4096);
     controller.load_rotation_keys("rotations-finallayer.bin", verbose > 1);
-    for (auto& job : jobs) {
+    profiler.sampleResources("keys_loaded_final");
+    runStage("final", jobs, parallel, [&](BatchJob& job) {
         const auto started = steady_clock::now();
         Ctxt input = deserializeCiphertext(job.checkpoint_directory / "layer3.bin",
                                            "batch_layer3_deserialization");
@@ -354,7 +409,9 @@ void executeResNet20Batch() {
         error_code error;
         filesystem::remove(job.checkpoint_directory, error);
         if (error) throw runtime_error("Cannot remove checkpoint directory: " + error.message());
-        cout << "Encrypted result saved to " << job.output << endl;
+        logLine("Encrypted result saved to " + job.output.string());
+    });
+    for (const auto& job : jobs) {
         ImageTiming timing;
         timing.index = job.index;
         timing.input = job.input.string();
@@ -365,7 +422,6 @@ void executeResNet20Batch() {
         timing.final_seconds = job.final_seconds;
         profiler.recordImage(std::move(timing));
     }
-    profiler.sampleResources("stage_end_final");
 
     circuit_profile.finish();
     const auto metrics_parent = filesystem::path(batch_metrics_filename).parent_path();
@@ -415,7 +471,9 @@ void executeResNet20() {
         }
     }
 
+    profiler.setStage("load_keys_layer1");
     controller.load_bootstrapping_and_rotation_keys("rotations-layer1.bin", 16384, verbose > 1);
+    profiler.setStage("layer1");
 
     if (print_bootstrap_precision){
         cout << "Bootstrap precision test is disabled on the server (no encryption/decryption key)." << endl;
@@ -440,6 +498,7 @@ void executeResNet20() {
     }
     image_timing.layer1_seconds += elapsedSeconds(startLayer);
     profiler.sampleResources("stage_end_layer1");
+    profiler.setStage("layer2");
     if (print_intermediate_values) controller.print(resLayer1, 16384, "Layer 1: ");
     if (verbose > 0) print_duration(startLayer, "Layer 1 took:");
 
@@ -455,6 +514,7 @@ void executeResNet20() {
     }
     image_timing.layer2_seconds = elapsedSeconds(startLayer);
     profiler.sampleResources("stage_end_layer2");
+    profiler.setStage("layer3");
     if (print_intermediate_values) controller.print(resLayer2, 8192, "Layer 2: ");
     if (verbose > 0) print_duration(startLayer, "Layer 2 took:");
 
@@ -470,6 +530,7 @@ void executeResNet20() {
     }
     image_timing.layer3_seconds = elapsedSeconds(startLayer);
     profiler.sampleResources("stage_end_layer3");
+    profiler.setStage("final");
     if (print_intermediate_values) controller.print(resLayer3, 4096, "Layer 3: ");
     if (verbose > 0) print_duration(startLayer, "Layer 3 took:");
 

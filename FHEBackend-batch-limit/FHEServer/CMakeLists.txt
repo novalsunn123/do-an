@@ -3,6 +3,7 @@ project(FHEServer)
 set(CMAKE_CXX_STANDARD 17)
 
 find_package(OpenFHE CONFIG REQUIRED)
+find_package(Threads REQUIRED)
 set(CMAKE_CXX_FLAGS ${OpenFHE_CXX_FLAGS})
 include_directories(${OPENMP_INCLUDES})
 include_directories(${OpenFHE_INCLUDE})
@@ -14,10 +15,11 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../Common)
 link_directories(${OpenFHE_LIBDIR})
 link_directories(${OPENMP_LIBRARIES})
 set(CMAKE_EXE_LINKER_FLAGS ${OpenFHE_EXE_LINKER_FLAGS})
-link_libraries(${OpenFHE_SHARED_LIBRARIES})
+link_libraries(${OpenFHE_SHARED_LIBRARIES} Threads::Threads)
 
 add_executable(FHEServer
         src/main.cpp
+        src/ParallelImages.h
         src/BatchPolicy.cpp
         src/BatchPolicy.h
         src/BenchmarkReport.cpp
@@ -91,4 +93,11 @@ if(BUILD_TESTING)
             src/ConvolutionHelpers.h)
     target_include_directories(FHEServerConvolutionHelpersTest PRIVATE src)
     add_test(NAME FHEServerConvolutionHelpersTest COMMAND FHEServerConvolutionHelpersTest)
+
+    add_executable(FHEServerParallelImagesTest
+            tests/ParallelImagesTest.cpp
+            src/ConvolutionHelpers.h
+            src/ParallelImages.h)
+    target_include_directories(FHEServerParallelImagesTest PRIVATE src)
+    add_test(NAME FHEServerParallelImagesTest COMMAND FHEServerParallelImagesTest)
 endif()

@@ -13,6 +13,7 @@
 #include <tuple>
 
 #include <sys/resource.h>
+#include <unistd.h>
 
 #include "BenchmarkReport.h"
 #include "RotationKeySchedule.h"
@@ -23,7 +24,6 @@ using report_format::jsonEscape;
 
 thread_local std::string profile_layer;
 thread_local std::string profile_block;
-thread_local std::string profile_rotation_key_set;
 
 bool isFalseValue(const std::string& value) {
     return value == "0" || value == "false" || value == "FALSE" ||
@@ -52,6 +52,34 @@ void readProcessMemory(ResourceSample& sample) {
         else if (name == "VmHWM:") sample.peak_rss_kb = value;
         else if (name == "VmSwap:") sample.swap_kb = value;
     }
+}
+
+// Cumulative busy and total jiffies of the whole machine, from the first line of /proc/stat.
+bool readSystemJiffies(std::uint64_t& busy, std::uint64_t& total) {
+    std::ifstream stat("/proc/stat");
+    std::string label;
+    if (!(stat >> label) || label != "cpu") return false;
+    std::uint64_t user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0;
+    stat >> user >> nice >> system >> idle >> iowait >> irq >> softirq >> steal;
+    const std::uint64_t idle_all = idle + iowait;
+    busy = user + nice + system + irq + softirq + steal;
+    total = busy + idle_all;
+    return true;
+}
+
+double processCpuSeconds() {
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) != 0) return 0.0;
+    return timevalSeconds(usage.ru_utime) + timevalSeconds(usage.ru_stime);
+}
+
+std::uint64_t processThreadCount() {
+    std::ifstream status("/proc/self/status");
+    std::string line;
+    while (std::getline(status, line)) {
+        if (line.rfind("Threads:", 0) == 0) return std::stoull(line.substr(8));
+    }
+    return 0;
 }
 
 std::optional<double> durationForName(const std::vector<ProfileEvent>& events,
@@ -177,6 +205,96 @@ OperationProfiler& OperationProfiler::instance() {
     return profiler;
 }
 
+OperationProfiler::~OperationProfiler() {
+    stopTimeline();
+}
+
+void OperationProfiler::setStage(const std::string& stage) {
+    if (!enabled_) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    stage_ = stage;
+}
+
+void OperationProfiler::startTimeline() {
+    if (!enabled_ || timeline_thread_.joinable()) return;
+    double interval = 5.0;
+    const std::string requested = environmentValue("FHE_TIMELINE_SECONDS");
+    if (!requested.empty()) {
+        try { interval = std::stod(requested); } catch (const std::exception&) { interval = 5.0; }
+    }
+    if (interval <= 0.0) return;
+    interval = std::max(interval, 0.2);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        metadata_["timeline_interval_seconds"] = std::to_string(interval);
+    }
+    timeline_thread_ = std::thread([this, interval] { timelineLoop(interval); });
+}
+
+void OperationProfiler::timelineLoop(double interval_seconds) {
+    const double cpus = static_cast<double>(std::max<long>(1, sysconf(_SC_NPROCESSORS_ONLN)));
+    std::uint64_t last_busy = 0, last_total = 0;
+    const bool have_system = readSystemJiffies(last_busy, last_total);
+    double last_cpu = processCpuSeconds();
+    auto last_time = std::chrono::steady_clock::now();
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (!timeline_wake_.wait_for(lock, std::chrono::duration<double>(interval_seconds),
+                                    [this] { return timeline_stop_; })) {
+        lock.unlock();
+        const auto now = std::chrono::steady_clock::now();
+        const double wall = std::chrono::duration<double>(now - last_time).count();
+        TimelineSample sample;
+        sample.elapsed_seconds = std::chrono::duration<double>(now - started_).count();
+        const double cpu = processCpuSeconds();
+        if (wall > 0.0) sample.process_cpu_percent = 100.0 * (cpu - last_cpu) / (wall * cpus);
+        std::uint64_t busy = 0, total = 0;
+        if (have_system && readSystemJiffies(busy, total) && total > last_total) {
+            sample.system_busy_percent = 100.0 * static_cast<double>(busy - last_busy) /
+                                         static_cast<double>(total - last_total);
+            last_busy = busy;
+            last_total = total;
+        }
+        ResourceSample memory;
+        readProcessMemory(memory);
+        sample.rss_kb = memory.rss_kb;
+        sample.threads = processThreadCount();
+        last_cpu = cpu;
+        last_time = now;
+        lock.lock();
+        sample.stage = stage_;
+        timeline_.push_back(std::move(sample));
+    }
+}
+
+void OperationProfiler::stopTimeline() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        timeline_stop_ = true;
+    }
+    timeline_wake_.notify_all();
+    if (timeline_thread_.joinable()) timeline_thread_.join();
+}
+
+void OperationProfiler::writeTimeline() const {
+    std::vector<TimelineSample> samples;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        samples = timeline_;
+    }
+    if (samples.empty()) return;
+    const auto path = std::filesystem::path(output_directory_) / "fhe-benchmark-timeline.csv";
+    std::ofstream output(path);
+    requireWritable(output, path);
+    output << "elapsed_seconds,stage,rss_kb,threads,process_cpu_percent,system_busy_percent\n"
+           << std::fixed << std::setprecision(3);
+    for (const auto& sample : samples) {
+        output << sample.elapsed_seconds << ',' << csvEscape(sample.stage) << ',' << sample.rss_kb
+               << ',' << sample.threads << ',' << sample.process_cpu_percent << ','
+               << sample.system_busy_percent << '\n';
+    }
+    requireWritable(output, path);
+}
+
 void OperationProfiler::configureFromEnvironment() {
     const std::string requested = environmentValue("FHE_PROFILE");
     const std::string explicit_directory = environmentValue("FHE_PROFILE_DIR");
@@ -200,6 +318,7 @@ void OperationProfiler::configureFromEnvironment() {
         throw std::runtime_error("Cannot create profiler output directory " + output_directory_ +
                                  ": " + error.message());
     }
+    startTimeline();
 }
 
 bool OperationProfiler::enabled() const {
@@ -282,8 +401,10 @@ void OperationProfiler::setContext(const std::string& layer, const std::string& 
     profile_block = block;
 }
 
+// Process-wide on purpose: it is set while keys load and read by every worker thread.
 void OperationProfiler::setRotationKeySet(const std::string& key_set) {
-    profile_rotation_key_set = key_set;
+    std::lock_guard<std::mutex> lock(mutex_);
+    rotation_key_set_ = key_set;
 }
 
 std::string OperationProfiler::currentLayer() const {
@@ -295,12 +416,31 @@ std::string OperationProfiler::currentBlock() const {
 }
 
 std::string OperationProfiler::currentRotationKeySet() const {
-    return profile_rotation_key_set;
+    std::lock_guard<std::mutex> lock(mutex_);
+    return rotation_key_set_;
 }
 
 void OperationProfiler::finalize(const std::string& status, const std::string& error_summary) {
     if (!enabled_) return;
     sampleResources("finalize");
+    stopTimeline();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!timeline_.empty()) {
+            double process = 0.0, system = 0.0;
+            for (const auto& sample : timeline_) {
+                process += sample.process_cpu_percent;
+                system += sample.system_busy_percent;
+            }
+            const double count = static_cast<double>(timeline_.size());
+            std::ostringstream process_text, system_text;
+            process_text << std::fixed << std::setprecision(1) << process / count;
+            system_text << std::fixed << std::setprecision(1) << system / count;
+            metadata_["timeline_mean_process_cpu_percent"] = process_text.str();
+            metadata_["timeline_mean_system_busy_percent"] = system_text.str();
+            metadata_["timeline_samples"] = std::to_string(timeline_.size());
+        }
+    }
     std::vector<ProfileEvent> events;
     benchmark_report::Input benchmark;
     {
@@ -319,6 +459,7 @@ void OperationProfiler::finalize(const std::string& status, const std::string& e
     writeMarkdown(status, error_summary, events);
     writeJson(status, error_summary, events);
     writeCsv(events);
+    writeTimeline();
 
     benchmark.status = status;
     benchmark.error_summary = error_summary;

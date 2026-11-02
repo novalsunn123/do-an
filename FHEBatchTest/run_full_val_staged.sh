@@ -13,6 +13,15 @@ set -Eeuo pipefail
 #   FHE_BASELINE_RUN=<dir>  Compare the final benchmark summary with this earlier run.
 #   FHE_OMP_THREADS=<n>     Export OMP_NUM_THREADS for the server.
 #   FHE_OMP_PIN=1           Export OMP_PROC_BIND=close and OMP_PLACES=cores for the server.
+#   FHE_SERVER_BUILD=<dir>  FHEServer build directory under FHEServer/ (default: build). Use
+#                           build-opt for the NATIVEOPT+TCM OpenFHE build.
+#   FHE_IMAGE_PARALLEL=<n>  Process n images of a batch at the same time, sharing the loaded keys
+#                           (default 1 = sequential). Do not combine with FHE_OMP_PIN=1.
+#   FHE_INNER_THREADS=<n>   OpenMP threads per image when FHE_IMAGE_PARALLEL > 1
+#                           (default: all threads / FHE_IMAGE_PARALLEL).
+#   FHE_TIMELINE_SECONDS=<s> Seconds between CPU/RAM samples in fhe-benchmark-timeline.csv
+#                           (default 5, 0 disables).
+#   FHE_SYSMON=0            Do not record vmstat (every 10 s) next to the benchmark files.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 WORKSPACE="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
@@ -46,7 +55,8 @@ fi
 CLIENT_ROOT="$BACKEND/FHEClient"
 SERVER_ROOT="$BACKEND/FHEServer"
 CLIENT_BIN="$CLIENT_ROOT/build/FHEClient"
-SERVER_BIN="$SERVER_ROOT/build/FHEServer"
+SERVER_BUILD="${FHE_SERVER_BUILD:-build}"
+SERVER_BIN="$SERVER_ROOT/$SERVER_BUILD/FHEServer"
 CLIENT_KEYS="$CLIENT_ROOT/keys_exp${KEYSET}"
 SERVER_KEYS="$SERVER_ROOT/keys_exp${KEYSET}"
 
@@ -55,6 +65,13 @@ die() { echo "Error: $*" >&2; exit 1; }
     die "FHE_VAL_LIMIT must be a positive integer"
 [[ -z "${FHE_OMP_THREADS:-}" || "${FHE_OMP_THREADS:-}" =~ ^[1-9][0-9]*$ ]] || \
     die "FHE_OMP_THREADS must be a positive integer"
+[[ -z "${FHE_IMAGE_PARALLEL:-}" || "${FHE_IMAGE_PARALLEL:-}" =~ ^[1-9][0-9]*$ ]] || \
+    die "FHE_IMAGE_PARALLEL must be a positive integer"
+[[ -z "${FHE_INNER_THREADS:-}" || "${FHE_INNER_THREADS:-}" =~ ^[1-9][0-9]*$ ]] || \
+    die "FHE_INNER_THREADS must be a positive integer"
+if [[ "${FHE_IMAGE_PARALLEL:-1}" -gt 1 && "${FHE_OMP_PIN:-0}" == "1" ]]; then
+    die "FHE_OMP_PIN=1 puts every image worker on the same cores; do not combine it with FHE_IMAGE_PARALLEL > 1"
+fi
 if [[ -n "${FHE_OMP_THREADS:-}" ]]; then export OMP_NUM_THREADS="$FHE_OMP_THREADS"; fi
 if [[ "${FHE_OMP_PIN:-0}" == "1" ]]; then
     export OMP_PROC_BIND=close OMP_PLACES=cores
@@ -71,7 +88,7 @@ require_file() { [[ -s "$1" ]] || die "Missing required file: $1"; }
 
 [[ -x "$CLIENT_BIN" ]] || die "Missing FHEClient binary: $CLIENT_BIN"
 [[ -x "$SERVER_BIN" ]] || die "Missing FHEServer binary: $SERVER_BIN"
-require_file "$SERVER_ROOT/build/packed-weights.bin"
+require_file "$SERVER_ROOT/$SERVER_BUILD/packed-weights.bin"
 require_file "$SERVER_ROOT/weights/fc.bin"
 
 for key in crypto-context.txt public-key.txt secret-key.txt mult-keys.txt \
@@ -117,6 +134,8 @@ free_disk_kb="$(df -Pk "$SCRIPT_DIR" | awk 'NR==2 {print $4}')"
 echo "Preflight OK"
 echo "Backend:       $BACKEND"
 echo "Dataset:       $total_images images ($handgun_count Handgun, $knife_count Knife)"
+echo "Server build:  $SERVER_BUILD"
+echo "Image workers: ${FHE_IMAGE_PARALLEL:-1} (inner threads: ${FHE_INNER_THREADS:-auto}, OMP_NUM_THREADS: ${OMP_NUM_THREADS:-unset})"
 echo "Batch size:    $BATCH_SIZE"
 echo "Batch count:   $(((total_images + BATCH_SIZE - 1) / BATCH_SIZE))"
 echo "Keyset:        keys_exp${KEYSET}"
@@ -269,6 +288,30 @@ if [[ "$MODE" == "resume" ]]; then
     shopt -u nullglob
 fi
 
+# Facts about the machine and settings, written once per run so results can be compared later.
+mkdir -p "$RUN_DIR/benchmark"
+{
+    echo "date: $(date --iso-8601=seconds)"
+    echo "host: $(hostname)  kernel: $(uname -r)"
+    echo "server binary: $SERVER_BIN"
+    echo "server commit: $(git -C "$BACKEND" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "batch size: $BATCH_SIZE  keyset: $KEYSET  images: $total_images"
+    echo "--- FHE_* and OMP_* environment ---"
+    env | grep -E '^(FHE_|OMP_|GOMP_|LD_PRELOAD|MALLOC_)' | sort || true
+    echo "--- libraries linked by FHEServer ---"
+    ldd "$SERVER_BIN" 2>/dev/null | grep -Ei 'openfhe|tcmalloc|gomp|omp' || true
+    echo "--- lscpu ---"
+    lscpu 2>/dev/null || true
+    echo "--- memory ---"
+    free -m 2>/dev/null || true
+} > "$RUN_DIR/benchmark/system-info.txt" 2>&1
+
+if [[ "${FHE_SYSMON:-1}" != "0" ]] && command -v vmstat >/dev/null 2>&1; then
+    vmstat -t 10 > "$RUN_DIR/benchmark/vmstat.log" 2>&1 &
+    VMSTAT_PID=$!
+    trap '[[ -z "${VMSTAT_PID:-}" ]] || kill "$VMSTAT_PID" 2>/dev/null || true' EXIT
+fi
+
 batch_sequence=0
 while :; do
     load_completed
@@ -316,7 +359,7 @@ while :; do
         FHE_BENCHMARK_BRANCH="$(git -C "$BACKEND" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
     fi
     inference_start_ns="$(date +%s%N)"
-    (cd "$SERVER_ROOT/build"; FHE_BINARY_WEIGHTS=1 ./FHEServer infer_batch "$KEYSET" \
+    (cd "$SERVER_ROOT/$SERVER_BUILD"; FHE_BINARY_WEIGHTS=1 ./FHEServer infer_batch "$KEYSET" \
         "$manifest" "$checkpoint_dir" "$metrics" 1) 2>&1 | tee "$server_log"
     inference_end_ns="$(date +%s%N)"
     batch_inference_seconds="$(elapsed_seconds "$inference_start_ns" "$inference_end_ns")"
@@ -351,4 +394,5 @@ if [[ "${FHE_RUN_PROFILE:-1}" != "0" ]]; then
     aggregate_arguments=("$RUN_DIR")
     [[ -z "${FHE_BASELINE_RUN:-}" ]] || aggregate_arguments+=(--baseline "$FHE_BASELINE_RUN")
     python3 "$SCRIPT_DIR/aggregate_benchmark.py" "${aggregate_arguments[@]}"
+    python3 "$SCRIPT_DIR/summarize_timeline.py" "$RUN_DIR" | tee "$RUN_DIR/benchmark/timeline-summary.txt"
 fi

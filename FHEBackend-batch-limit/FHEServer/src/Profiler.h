@@ -2,11 +2,13 @@
 #define FHESERVER_PROFILER_H
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 struct ProfileEvent {
@@ -40,6 +42,16 @@ struct ResourceSample {
     std::int64_t involuntary_context_switches = 0;
 };
 
+// One row of the background sampler: process and whole-machine CPU use over the last interval.
+struct TimelineSample {
+    double elapsed_seconds = 0.0;
+    std::string stage;
+    std::uint64_t rss_kb = 0;
+    std::uint64_t threads = 0;
+    double process_cpu_percent = 0.0;  // of all online CPUs
+    double system_busy_percent = 0.0;  // of all online CPUs, from /proc/stat
+};
+
 struct ImageTiming {
     std::size_t index = 0;
     std::string input;
@@ -53,6 +65,7 @@ struct ImageTiming {
 class OperationProfiler {
 public:
     static OperationProfiler& instance();
+    ~OperationProfiler();
 
     void configureFromEnvironment();
     bool enabled() const;
@@ -69,6 +82,11 @@ public:
     void addCounter(const std::string& name, std::uint64_t delta = 1);
     void recordImage(ImageTiming image);
 
+    // Background sampler of CPU and memory use. The interval comes from FHE_TIMELINE_SECONDS
+    // (default 5, 0 disables). The label set by setStage() is stored with every sample.
+    void startTimeline();
+    void setStage(const std::string& stage);
+
     void setContext(const std::string& layer, const std::string& block);
     void setRotationKeySet(const std::string& key_set);
     std::string currentLayer() const;
@@ -83,7 +101,17 @@ private:
                    const std::vector<ProfileEvent>& events) const;
     void writeCsv(const std::vector<ProfileEvent>& events) const;
 
+    void stopTimeline();
+    void timelineLoop(double interval_seconds);
+    void writeTimeline() const;
+
     mutable std::mutex mutex_;
+    std::string rotation_key_set_;
+    std::string stage_;
+    std::thread timeline_thread_;
+    std::condition_variable timeline_wake_;
+    bool timeline_stop_ = false;
+    std::vector<TimelineSample> timeline_;
     bool enabled_ = false;
     bool finalized_ = false;
     std::uint64_t next_sequence_ = 1;

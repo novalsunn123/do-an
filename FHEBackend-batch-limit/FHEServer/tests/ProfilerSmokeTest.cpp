@@ -6,7 +6,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
 #include <iostream>
+#include <thread>
 #include <sstream>
 #include <string>
 
@@ -54,8 +56,10 @@ int main(int argc, char* argv[]) {
         return 2;
     }
 
+    setenv("FHE_TIMELINE_SECONDS", "0.2", 1);
     OperationProfiler& profiler = OperationProfiler::instance();
     profiler.configureFromEnvironment();
+    profiler.setStage("smoke_stage");
     profiler.setContext("Layer test", "Block test");
     profiler.recordDuration("weight_file_read", "read_weight_file", 0.010);
     profiler.recordDuration("weight_text_parse", "parse_weight_text", 0.020);
@@ -82,6 +86,7 @@ int main(int argc, char* argv[]) {
     image.layer1_seconds = 1.0;
     image.final_seconds = 0.5;
     profiler.recordImage(image);
+    std::this_thread::sleep_for(std::chrono::milliseconds(900));  // let the sampler take rows
     profiler.finalize("passed");
 
     const std::string json = readFile(output_directory / "fhe-operation-profile.json");
@@ -92,6 +97,7 @@ int main(int argc, char* argv[]) {
     const std::string benchmark_images = readFile(output_directory / "fhe-benchmark-images.csv");
     const std::string benchmark_resources =
         readFile(output_directory / "fhe-benchmark-resources.csv");
+    const std::string timeline = readFile(output_directory / "fhe-benchmark-timeline.csv");
     const auto statistics = benchmark_report::computeStatistics({5.0, 1.0, 3.0, 2.0, 4.0});
     const auto& layer2Downsample =
         fhe_rotation_keys::find("rotations-layer2-downsample.bin").application_rotations;
@@ -110,6 +116,9 @@ int main(int argc, char* argv[]) {
         contains(benchmark_images, "1,\"in,put.bin\",output.bin,1.500000,1.000000") &&
         contains(benchmark_resources, "stage_end,") &&
         contains(benchmark_resources, "finalize,") &&
+        contains(timeline, "elapsed_seconds,stage,rss_kb,threads,process_cpu_percent,system_busy_percent") &&
+        contains(timeline, ",smoke_stage,") &&
+        contains(benchmark_json, "timeline_mean_process_cpu_percent") &&
         statistics.count == 5 && statistics.total_seconds == 15.0 &&
         statistics.minimum_seconds == 1.0 && statistics.p50_seconds == 3.0 &&
         statistics.p95_seconds == 5.0 && statistics.maximum_seconds == 5.0 &&

@@ -113,6 +113,7 @@ private:
     bool timeline_stop_ = false;
     std::vector<TimelineSample> timeline_;
     bool enabled_ = false;
+    int trace_level_ = 0;  // FHE_TRACE: 1 = print main operations as they finish, 2 = print every operation
     bool finalized_ = false;
     std::uint64_t next_sequence_ = 1;
     std::string output_directory_;

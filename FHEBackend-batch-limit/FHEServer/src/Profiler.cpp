@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
@@ -309,6 +310,11 @@ void OperationProfiler::configureFromEnvironment() {
     started_ = std::chrono::steady_clock::now();
     output_directory_ = !explicit_directory.empty() ? explicit_directory :
                         (!ci_directory.empty() ? ci_directory : ".");
+    {
+        const std::string trace = environmentValue("FHE_TRACE");
+        if (trace == "2") trace_level_ = 2;
+        else if (!trace.empty() && !isFalseValue(trace)) trace_level_ = 1;
+    }
     commit_ = environmentValue("FHE_BENCHMARK_COMMIT");
     branch_ = environmentValue("FHE_BENCHMARK_BRANCH");
 
@@ -333,6 +339,24 @@ std::uint64_t OperationProfiler::nextSequence() {
 void OperationProfiler::record(ProfileEvent event) {
     if (!enabled_) return;
     std::lock_guard<std::mutex> lock(mutex_);
+    if (trace_level_ > 0) {
+        static const std::set<std::string> main_types = {
+            "bootstrap", "activation", "convolution", "downsample", "layer", "key_load",
+            "context_load", "io", "pipeline", "checkpoint_io"};
+        if (trace_level_ >= 2 || main_types.count(event.event_type) > 0) {
+            const double elapsed =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - started_).count();
+            std::ostringstream line;
+            line << "[trace +" << std::fixed << std::setprecision(1) << std::setw(7) << elapsed << "s] "
+                 << std::left << std::setw(13) << event.event_type << std::right << ' ' << event.event_name
+                 << "  took " << std::setprecision(2) << event.duration_seconds << " s";
+            if (event.level_before && event.level_after) {
+                line << "  level " << *event.level_before << "->" << *event.level_after;
+            }
+            if (!event.layer.empty()) line << "  [" << event.layer << "]";
+            std::cout << line.str() << std::endl;
+        }
+    }
     events_.push_back(std::move(event));
 }
 

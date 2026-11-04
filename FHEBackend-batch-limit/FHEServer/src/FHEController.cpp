@@ -9,6 +9,7 @@
 #endif
 
 #include <malloc.h>
+#include <dlfcn.h>
 
 #include <functional>
 #include <sstream>
@@ -495,12 +496,32 @@ void FHEController::load_rotation_keys(const string& filename, bool verbose) {
     }
 }
 
-void FHEController::clear_bootstrapping_and_rotation_keys(int bootstrap_num_slots) {
-    //This lines would free more or less 1GB or precomputations, but requires access to the GetFHE function
+namespace {
+// m_FHE is protected in SchemeBase and OpenFHE 1.0.4 has no public accessor. A derived class may
+// name the member, so this reaches it without patching the library.
+struct SchemeFheAccess : SchemeBase<DCRTPoly> {
+    static std::shared_ptr<FHEBase<DCRTPoly>> get(const SchemeBase<DCRTPoly>& scheme) {
+        return scheme.*(&SchemeFheAccess::m_FHE);
+    }
+};
 
-    //FHECKKSRNS* derivedPtr = dynamic_cast<FHECKKSRNS*>(context->GetScheme()->GetFHE().get());
-    //derivedPtr->m_bootPrecomMap.erase(bootstrap_num_slots);
-    
+// malloc_trim only affects glibc malloc. Under tcmalloc the freed pages stay resident unless they
+// are released through its own entry point, which is absent in a glibc build.
+void returnFreeMemoryToSystem() {
+    malloc_trim(0);
+    using ReleaseFunction = void (*)();
+    static const auto release =
+        reinterpret_cast<ReleaseFunction>(dlsym(RTLD_DEFAULT, "MallocExtension_ReleaseFreeMemory"));
+    if (release != nullptr) release();
+}
+}  // namespace
+
+void FHEController::clear_bootstrapping_and_rotation_keys(int bootstrap_num_slots) {
+    // The precomputation of a stage is never used again once the next stage starts. Bootstrap
+    // only reads this map and no worker is running here, because the stages run one at a time.
+    const auto fhe = std::dynamic_pointer_cast<FHECKKSRNS>(SchemeFheAccess::get(*context->GetScheme()));
+    if (fhe) fhe->m_bootPrecomMap.erase(static_cast<uint32_t>(bootstrap_num_slots));
+
     clear_rotation_keys();
 }
 
@@ -510,7 +531,7 @@ void FHEController::clear_rotation_keys() {
     OperationProfiler::instance().setRotationKeySet("");
     OperationProfiler::instance().sampleResources("rotation_keys_cleared");
     // Rotation keys are large and freed in bulk, so return the free pages to the system.
-    malloc_trim(0);
+    returnFreeMemoryToSystem();
     OperationProfiler::instance().sampleResources("rotation_keys_cleared_trimmed");
 }
 

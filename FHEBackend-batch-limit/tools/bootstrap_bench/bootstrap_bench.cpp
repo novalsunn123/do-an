@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -55,12 +56,15 @@ int main(int argc, char** argv) {
     CCParams<CryptoContextCKKSRNS> parameters;
     parameters.SetSecretKeyDist(distribution);
     parameters.SetSecurityLevel(HEStd_128_classic);
-    parameters.SetNumLargeDigits(2);
+    const char* dnum_text = std::getenv("BENCH_DNUM");
+    parameters.SetNumLargeDigits(dnum_text != nullptr ? std::stoi(dnum_text) : 2);
+    const char* first_mod_text = std::getenv("BENCH_FIRST_MOD");
+    const uint32_t first_mod = first_mod_text != nullptr ? std::stoi(first_mod_text) : 52;
     parameters.SetRingDim(1 << 16);
     parameters.SetBatchSize(slots);
     parameters.SetScalingModSize(48);
     parameters.SetScalingTechnique(FLEXIBLEAUTO);
-    parameters.SetFirstModSize(52);
+    parameters.SetFirstModSize(first_mod);
 #ifdef FHE_V16
     const uint32_t depth = kLevelsAfterBootstrap + FHECKKSRNS::GetBootstrapDepth(level_budget, distribution);
 #else
@@ -75,6 +79,13 @@ int main(int argc, char** argv) {
     context->Enable(LEVELEDSHE);
     context->Enable(ADVANCEDSHE);
     context->Enable(FHE);
+
+    const auto rns = std::dynamic_pointer_cast<CryptoParametersRNS>(context->GetCryptoParameters());
+    const auto log_q = rns->GetElementParams()->GetModulus().GetMSB();
+    const auto log_qp = rns->GetParamsQP()->GetModulus().GetMSB();
+    std::cout << "log2_Q " << log_q << " log2_QP " << log_qp << " ring " << context->GetRingDimension()
+              << " digits " << rns->GetNumPartQ() << std::endl;
+    if (std::getenv("BENCH_PARAMS_ONLY") != nullptr) return 0;
 
     auto started = std::chrono::steady_clock::now();
     auto keys = context->KeyGen();
@@ -125,7 +136,7 @@ int main(int argc, char** argv) {
 
     // Everyday operations at the level a convolution runs at.
     omp_set_num_threads(threads_each);
-    auto low = context->MakeCKKSPackedPlaintext(values, 1, depth - 4, nullptr, slots);
+    auto low = context->MakeCKKSPackedPlaintext(values, 1, depth - kLevelsAfterBootstrap, nullptr, slots);
     auto ciphertext = context->Encrypt(keys.publicKey, low);
     auto op_started = std::chrono::steady_clock::now();
     for (int i = 0; i < 20; ++i) context->EvalRotate(ciphertext, 1);

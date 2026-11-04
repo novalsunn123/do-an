@@ -12,6 +12,7 @@
 #include "FHEController.h"
 #include "ParallelImages.h"
 #include "Profiler.h"
+#include "ReluScales.h"
 
 #define GREEN_TEXT "\033[1;32m"
 #define RED_TEXT "\033[1;31m"
@@ -560,7 +561,7 @@ void executeResNet20() {
 Ctxt initial_layer(const Ctxt& in) {
     ProfileContextScope context("Initial", "");
     ProfileScope layer_profile("layer", "initial_layer", "Initial", "");
-    double scale = 0.90;
+    double scale = relu_scales::get(0);
 
     Ctxt res = controller.convbn_initial(in, scale, verbose > 1);
     res = controller.relu(res, scale, verbose > 1);
@@ -598,8 +599,8 @@ TransitionCiphertexts prepare_layer3_transition(const Ctxt& in) {
     ProfileScope profile("batch_stage", "layer3_transition_prepare");
     const bool timing = verbose > 1;
     Ctxt boot_in = controller.bootstrap(in, timing);
-    vector<Ctxt> sx = controller.convbn3264sx(boot_in, 7, 1, 0.63, timing);
-    vector<Ctxt> dx = controller.convbn3264dx(boot_in, 7, 1, 0.40, timing);
+    vector<Ctxt> sx = controller.convbn3264sx(boot_in, 7, 1, relu_scales::at(3, 1, 1), timing);
+    vector<Ctxt> dx = controller.convbn3264dx(boot_in, 7, 1, relu_scales::at(3, 1, 2), timing);
     return {sx.at(0), sx.at(1), dx.at(0), dx.at(1)};
 }
 
@@ -618,45 +619,45 @@ Ctxt finish_layer3(const DownsampledCiphertexts& in) {
     Ctxt fullpackDx = in.dx;
     controller.num_slots = 4096;
     fullpackSx = controller.bootstrap(fullpackSx, timing);
-    fullpackSx = controller.relu(fullpackSx, 0.63, timing);
-    fullpackSx = controller.convbn3(fullpackSx, 7, 2, 0.40, timing);
+    fullpackSx = controller.relu(fullpackSx, relu_scales::at(3, 1, 1), timing);
+    fullpackSx = controller.convbn3(fullpackSx, 7, 2, relu_scales::at(3, 1, 2), timing);
     Ctxt res1;
     {
         ProfileScope residual_profile("residual", "layer_3_block_1_residual_add");
         res1 = controller.add(fullpackSx, fullpackDx);
     }
     res1 = controller.bootstrap(res1, timing);
-    res1 = controller.relu(res1, 0.40, timing);
+    res1 = controller.relu(res1, relu_scales::at(3, 1, 2), timing);
     block1_profile.finish();
     block1_context.restore();
 
     ProfileContextScope block2_context("Layer 3", "Block 2");
     ProfileScope block2_profile("block", "layer_3_block_2", "Layer 3", "Block 2");
-    Ctxt res2 = controller.convbn3(res1, 8, 1, 0.57, timing);
+    Ctxt res2 = controller.convbn3(res1, 8, 1, relu_scales::at(3, 2, 1), timing);
     res2 = controller.bootstrap(res2, timing);
-    res2 = controller.relu(res2, 0.57, timing);
-    res2 = controller.convbn3(res2, 8, 2, 0.33, timing);
+    res2 = controller.relu(res2, relu_scales::at(3, 2, 1), timing);
+    res2 = controller.convbn3(res2, 8, 2, relu_scales::at(3, 2, 2), timing);
     {
         ProfileScope residual_profile("residual", "layer_3_block_2_residual_add");
-        res2 = controller.add(res2, controller.mult(res1, 0.33));
+        res2 = controller.add(res2, controller.mult(res1, relu_scales::at(3, 2, 2)));
     }
     res2 = controller.bootstrap(res2, timing);
-    res2 = controller.relu(res2, 0.33, timing);
+    res2 = controller.relu(res2, relu_scales::at(3, 2, 2), timing);
     block2_profile.finish();
     block2_context.restore();
 
     ProfileContextScope block3_context("Layer 3", "Block 3");
     ProfileScope block3_profile("block", "layer_3_block_3", "Layer 3", "Block 3");
-    Ctxt res3 = controller.convbn3(res2, 9, 1, 0.69, timing);
+    Ctxt res3 = controller.convbn3(res2, 9, 1, relu_scales::at(3, 3, 1), timing);
     res3 = controller.bootstrap(res3, timing);
-    res3 = controller.relu(res3, 0.69, timing);
-    res3 = controller.convbn3(res3, 9, 2, 0.10, timing);
+    res3 = controller.relu(res3, relu_scales::at(3, 3, 1), timing);
+    res3 = controller.convbn3(res3, 9, 2, relu_scales::at(3, 3, 2), timing);
     {
         ProfileScope residual_profile("residual", "layer_3_block_3_residual_add");
-        res3 = controller.add(res3, controller.mult(res2, 0.10));
+        res3 = controller.add(res3, controller.mult(res2, relu_scales::at(3, 3, 2)));
     }
     res3 = controller.bootstrap(res3, timing);
-    res3 = controller.relu(res3, 0.10, timing);
+    res3 = controller.relu(res3, relu_scales::at(3, 3, 2), timing);
     res3 = controller.bootstrap(res3, timing);
     return res3;
 }
@@ -676,8 +677,8 @@ TransitionCiphertexts prepare_layer2_transition(const Ctxt& in) {
     ProfileScope profile("batch_stage", "layer2_transition_prepare");
     const bool timing = verbose > 1;
     Ctxt boot_in = controller.bootstrap(in, timing);
-    vector<Ctxt> sx = controller.convbn1632sx(boot_in, 4, 1, 0.57, timing);
-    vector<Ctxt> dx = controller.convbn1632dx(boot_in, 4, 1, 0.40, timing);
+    vector<Ctxt> sx = controller.convbn1632sx(boot_in, 4, 1, relu_scales::at(2, 1, 1), timing);
+    vector<Ctxt> dx = controller.convbn1632dx(boot_in, 4, 1, relu_scales::at(2, 1, 2), timing);
     return {sx.at(0), sx.at(1), dx.at(0), dx.at(1)};
 }
 
@@ -696,45 +697,45 @@ Ctxt finish_layer2(const DownsampledCiphertexts& in) {
     Ctxt fullpackDx = in.dx;
     controller.num_slots = 8192;
     fullpackSx = controller.bootstrap(fullpackSx, timing);
-    fullpackSx = controller.relu(fullpackSx, 0.57, timing);
-    fullpackSx = controller.convbn2(fullpackSx, 4, 2, 0.40, timing);
+    fullpackSx = controller.relu(fullpackSx, relu_scales::at(2, 1, 1), timing);
+    fullpackSx = controller.convbn2(fullpackSx, 4, 2, relu_scales::at(2, 1, 2), timing);
     Ctxt res1;
     {
         ProfileScope residual_profile("residual", "layer_2_block_1_residual_add");
         res1 = controller.add(fullpackSx, fullpackDx);
     }
     res1 = controller.bootstrap(res1, timing);
-    res1 = controller.relu(res1, 0.40, timing);
+    res1 = controller.relu(res1, relu_scales::at(2, 1, 2), timing);
     block1_profile.finish();
     block1_context.restore();
 
     ProfileContextScope block2_context("Layer 2", "Block 2");
     ProfileScope block2_profile("block", "layer_2_block_2", "Layer 2", "Block 2");
-    Ctxt res2 = controller.convbn2(res1, 5, 1, 0.76, timing);
+    Ctxt res2 = controller.convbn2(res1, 5, 1, relu_scales::at(2, 2, 1), timing);
     res2 = controller.bootstrap(res2, timing);
-    res2 = controller.relu(res2, 0.76, timing);
-    res2 = controller.convbn2(res2, 5, 2, 0.37, timing);
+    res2 = controller.relu(res2, relu_scales::at(2, 2, 1), timing);
+    res2 = controller.convbn2(res2, 5, 2, relu_scales::at(2, 2, 2), timing);
     {
         ProfileScope residual_profile("residual", "layer_2_block_2_residual_add");
-        res2 = controller.add(res2, controller.mult(res1, 0.37));
+        res2 = controller.add(res2, controller.mult(res1, relu_scales::at(2, 2, 2)));
     }
     res2 = controller.bootstrap(res2, timing);
-    res2 = controller.relu(res2, 0.37, timing);
+    res2 = controller.relu(res2, relu_scales::at(2, 2, 2), timing);
     block2_profile.finish();
     block2_context.restore();
 
     ProfileContextScope block3_context("Layer 2", "Block 3");
     ProfileScope block3_profile("block", "layer_2_block_3", "Layer 2", "Block 3");
-    Ctxt res3 = controller.convbn2(res2, 6, 1, 0.63, timing);
+    Ctxt res3 = controller.convbn2(res2, 6, 1, relu_scales::at(2, 3, 1), timing);
     res3 = controller.bootstrap(res3, timing);
-    res3 = controller.relu(res3, 0.63, timing);
-    res3 = controller.convbn2(res3, 6, 2, 0.25, timing);
+    res3 = controller.relu(res3, relu_scales::at(2, 3, 1), timing);
+    res3 = controller.convbn2(res3, 6, 2, relu_scales::at(2, 3, 2), timing);
     {
         ProfileScope residual_profile("residual", "layer_2_block_3_residual_add");
-        res3 = controller.add(res3, controller.mult(res2, 0.25));
+        res3 = controller.add(res3, controller.mult(res2, relu_scales::at(2, 3, 2)));
     }
     res3 = controller.bootstrap(res3, timing);
-    res3 = controller.relu(res3, 0.25, timing);
+    res3 = controller.relu(res3, relu_scales::at(2, 3, 2), timing);
     return res3;
 }
 
@@ -750,7 +751,7 @@ Ctxt layer2(const Ctxt& in) {
 
 Ctxt layer1(const Ctxt& in) {
     bool timing = verbose > 1;
-    double scale = 1.00;
+    double scale = relu_scales::at(1, 1, 1);
 
 
     if (verbose > 1) cout << "---Start: Layer1 - Block 1---" << endl;
@@ -762,7 +763,7 @@ Ctxt layer1(const Ctxt& in) {
     res1 = controller.bootstrap(res1, timing);
     res1 = controller.relu(res1, scale, timing);
 
-    scale = 0.52;
+    scale = relu_scales::at(1, 1, 2);
 
     res1 = controller.convbn(res1, 1, 2, scale, timing);
     {
@@ -776,7 +777,7 @@ Ctxt layer1(const Ctxt& in) {
     block1_profile.finish();
     block1_context.restore();
 
-    scale = 0.55;
+    scale = relu_scales::at(1, 2, 1);
 
 
     if (verbose > 1) cout << "---Start: Layer1 - Block 2---" << endl;
@@ -788,7 +789,7 @@ Ctxt layer1(const Ctxt& in) {
     res2 = controller.bootstrap(res2, timing);
     res2 = controller.relu(res2, scale, timing);
 
-    scale = 0.36;
+    scale = relu_scales::at(1, 2, 2);
 
     res2 = controller.convbn(res2, 2, 2, scale, timing);
     {
@@ -802,7 +803,7 @@ Ctxt layer1(const Ctxt& in) {
     block2_profile.finish();
     block2_context.restore();
   
-    scale = 0.63;
+    scale = relu_scales::at(1, 3, 1);
 
     if (verbose > 1) cout << "---Start: Layer1 - Block 3---" << endl;
     ProfileContextScope block3_context("Layer 1", "Block 3");
@@ -813,7 +814,7 @@ Ctxt layer1(const Ctxt& in) {
     res3 = controller.bootstrap(res3, timing);
     res3 = controller.relu(res3, scale, timing);
 
-    scale = 0.42;
+    scale = relu_scales::at(1, 3, 2);
   
     res3 = controller.convbn(res3, 3, 2, scale, timing);
     {

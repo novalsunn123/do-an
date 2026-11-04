@@ -27,7 +27,6 @@ double secondsSince(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-constexpr uint32_t kLevelsAfterBootstrap = 9;  // get_relu_depth(59) + 3
 
 }  // namespace
 
@@ -42,6 +41,10 @@ int main(int argc, char** argv) {
     const int threads_each = std::stoi(argv[4]);
     const int repeats = argc > 5 ? std::stoi(argv[5]) : 3;
 
+    const char* levels_text = std::getenv("BENCH_LEVELS");
+    const uint32_t kLevelsAfterBootstrap = levels_text != nullptr ? std::stoi(levels_text) : 9;  // get_relu_depth(59) + 3
+    const char* scale_text = std::getenv("BENCH_SCALE");
+    const uint32_t scale_bits = scale_text != nullptr ? std::stoi(scale_text) : 48;
     SecretKeyDist distribution = SPARSE_TERNARY;
 #ifdef FHE_V16
     if (mode == "encapsulated") distribution = SPARSE_ENCAPSULATED;
@@ -62,7 +65,7 @@ int main(int argc, char** argv) {
     const uint32_t first_mod = first_mod_text != nullptr ? std::stoi(first_mod_text) : 52;
     parameters.SetRingDim(1 << 16);
     parameters.SetBatchSize(slots);
-    parameters.SetScalingModSize(48);
+    parameters.SetScalingModSize(scale_bits);
     parameters.SetScalingTechnique(FLEXIBLEAUTO);
     parameters.SetFirstModSize(first_mod);
 #ifdef FHE_V16

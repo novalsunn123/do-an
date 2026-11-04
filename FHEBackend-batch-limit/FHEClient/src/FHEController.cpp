@@ -9,7 +9,7 @@ void FHEController::generate_context(bool serialize) {
 
     num_slots = 1 << 14;
 
-    parameters.SetSecretKeyDist(SPARSE_TERNARY);
+    parameters.SetSecretKeyDist(SPARSE_ENCAPSULATED);
     parameters.SetSecurityLevel(lbcrypto::HEStd_128_classic);
     //parameters.SetSecurityLevel(lbcrypto::HEStd_NotSet);
     parameters.SetNumLargeDigits(3); //d_{num} Se lo riduci, aumenti il logQP, se lo aumenti, aumenti memori
@@ -28,11 +28,10 @@ void FHEController::generate_context(bool serialize) {
     parameters.SetScalingTechnique(rescaleTech);
     parameters.SetFirstModSize(firstMod);
 
-    uint32_t approxBootstrapDepth = 4 + 4;
 
     uint32_t levelsUsedBeforeBootstrap = 10;
 
-    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(approxBootstrapDepth, level_budget, SPARSE_TERNARY);
+    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(level_budget, SPARSE_ENCAPSULATED) - 1;
 
     cout << endl << "Ciphertexts depth: " << circuit_depth << ", available multiplications: " << levelsUsedBeforeBootstrap - 2 << endl;
 
@@ -100,7 +99,7 @@ void FHEController::generate_context(int log_ring, int log_scale, int log_primes
 
     num_slots = 1 << 14;
 
-    parameters.SetSecretKeyDist(SPARSE_TERNARY);
+    parameters.SetSecretKeyDist(SPARSE_ENCAPSULATED);
     parameters.SetSecurityLevel(lbcrypto::HEStd_128_classic);
     parameters.SetNumLargeDigits(digits_hks);
     parameters.SetRingDim(1 << log_ring);
@@ -118,7 +117,6 @@ void FHEController::generate_context(int log_ring, int log_scale, int log_primes
     parameters.SetScalingTechnique(FLEXIBLEAUTO);
     parameters.SetFirstModSize(firstMod);
 
-    uint32_t approxBootstrapDepth = 4 + 4; //During EvalRaise, Chebyshev, DoubleAngle
 
     uint32_t levelsUsedBeforeBootstrap = get_relu_depth(relu_deg) + 3;
 
@@ -129,7 +127,7 @@ void FHEController::generate_context(int log_ring, int log_scale, int log_primes
     write_to_file("../" + parameters_folder + "/level_budget.txt", to_string(level_budget[0]) + "," + to_string(level_budget[1]));
 
     circuit_depth = levelsUsedBeforeBootstrap +
-                    FHECKKSRNS::GetBootstrapDepth(approxBootstrapDepth, level_budget, SPARSE_TERNARY);
+                    FHECKKSRNS::GetBootstrapDepth(level_budget, SPARSE_ENCAPSULATED) - 1;
 
     cout << endl << "Ciphertexts depth: " << circuit_depth << ", available multiplications: "
          << levelsUsedBeforeBootstrap - 2 << endl;
@@ -236,11 +234,10 @@ void FHEController::load_context(bool verbose) {
 
     if (verbose) cout << "CtoS: " << level_budget[0] << ", StoC: " << level_budget[1] << endl;
 
-    uint32_t approxBootstrapDepth = 4 + 4;  
 
     uint32_t levelsUsedBeforeBootstrap = get_relu_depth(relu_degree) + 3;
 
-    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(approxBootstrapDepth, level_budget, SPARSE_TERNARY);
+    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(level_budget, SPARSE_ENCAPSULATED) - 1;
 
     if (verbose) cout << "Circuit depth: " << circuit_depth << ", available multiplications: " << levelsUsedBeforeBootstrap - 2 << endl;
 
@@ -277,7 +274,7 @@ void FHEController::load_server_context(bool verbose) {
     level_budget[1] = budget.at(2) - '0';
     const uint32_t levelsUsedBeforeBootstrap = get_relu_depth(relu_degree) + 3;
     circuit_depth = levelsUsedBeforeBootstrap +
-        FHECKKSRNS::GetBootstrapDepth(8, level_budget, SPARSE_TERNARY);
+        FHECKKSRNS::GetBootstrapDepth(level_budget, SPARSE_ENCAPSULATED) - 1;
     num_slots = 1 << 14;
     if (verbose) cout << "Server context loaded without a secret key." << endl;
 }
@@ -289,7 +286,7 @@ void FHEController::test_context() {
 
     num_slots = 1 << 14;
 
-    parameters.SetSecretKeyDist(SPARSE_TERNARY);
+    parameters.SetSecretKeyDist(SPARSE_ENCAPSULATED);
     parameters.SetSecurityLevel(lbcrypto::HEStd_128_classic);
     parameters.SetNumLargeDigits(2);
     parameters.SetRingDim(1 << 16);
@@ -305,11 +302,10 @@ void FHEController::test_context() {
     parameters.SetScalingTechnique(rescaleTech);
     parameters.SetFirstModSize(firstMod);
 
-    uint32_t approxBootstrapDepth = 8;
 
     uint32_t levelsUsedBeforeBootstrap = get_relu_depth(59) + 3;
 
-    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(approxBootstrapDepth, level_budget, SPARSE_TERNARY);
+    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(level_budget, SPARSE_ENCAPSULATED) - 1;
 
     parameters.SetMultiplicativeDepth(circuit_depth);
 
@@ -508,7 +504,8 @@ Ctxt FHEController::add(const Ctxt &c1, const Ctxt &c2) {
 }
 
 Ctxt FHEController::add(const Ctxt &c, const Ptxt &p) {
-    return context->EvalAdd(c, p);
+    Ptxt plaintext = p;  // EvalAdd takes a non-const reference in OpenFHE 1.6
+    return context->EvalAdd(c, plaintext);
 }
 
 Ctxt FHEController::mult(const Ctxt &c1, double d) {

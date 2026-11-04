@@ -83,7 +83,7 @@ void generate_keys(const std::string& experiment) {
 
     FHEController controller;
     controller.parameters_folder = folder;
-    if (id == 1) controller.generate_context(16, 52, 48, 2, 3, 3, 59, true);
+    if (id == 1) controller.generate_context(16, 56, 52, 4, 3, 3, 59, true);
     if (id == 2) controller.generate_context(16, 50, 46, 3, 4, 4, 200, true);
     if (id == 3) controller.generate_context(16, 50, 46, 3, 5, 4, 119, true);
     if (id == 4) controller.generate_context(16, 48, 44, 2, 4, 4, 59, true);

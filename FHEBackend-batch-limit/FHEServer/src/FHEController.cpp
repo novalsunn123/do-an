@@ -68,7 +68,8 @@ public:
 
     Ctxt EvalAdd(const Ctxt& input, const Ptxt& plaintext) {
         return measure("eval_add", "eval_add_plaintext", [&] {
-            return context_->EvalAdd(input, plaintext);
+            Ptxt mutable_plaintext = plaintext;  // EvalAdd takes a non-const reference in OpenFHE 1.6
+            return context_->EvalAdd(input, mutable_plaintext);
         });
     }
 
@@ -89,7 +90,7 @@ void FHEController::generate_context(bool serialize) {
 
     num_slots = 1 << 14;
 
-    parameters.SetSecretKeyDist(SPARSE_TERNARY);
+    parameters.SetSecretKeyDist(SPARSE_ENCAPSULATED);
     parameters.SetSecurityLevel(lbcrypto::HEStd_128_classic);
     //parameters.SetSecurityLevel(lbcrypto::HEStd_NotSet);
     parameters.SetNumLargeDigits(3); //d_{num} Se lo riduci, aumenti il logQP, se lo aumenti, aumenti memori
@@ -108,11 +109,10 @@ void FHEController::generate_context(bool serialize) {
     parameters.SetScalingTechnique(rescaleTech);
     parameters.SetFirstModSize(firstMod);
 
-    uint32_t approxBootstrapDepth = 4 + 4;
 
     uint32_t levelsUsedBeforeBootstrap = 10;
 
-    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(approxBootstrapDepth, level_budget, SPARSE_TERNARY);
+    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(level_budget, SPARSE_ENCAPSULATED) - 1;
 
     cout << endl << "Ciphertexts depth: " << circuit_depth << ", available multiplications: " << levelsUsedBeforeBootstrap - 2 << endl;
 
@@ -180,7 +180,7 @@ void FHEController::generate_context(int log_ring, int log_scale, int log_primes
 
     num_slots = 1 << 14;
 
-    parameters.SetSecretKeyDist(SPARSE_TERNARY);
+    parameters.SetSecretKeyDist(SPARSE_ENCAPSULATED);
     parameters.SetSecurityLevel(lbcrypto::HEStd_128_classic);
     parameters.SetNumLargeDigits(digits_hks);
     parameters.SetRingDim(1 << log_ring);
@@ -198,7 +198,6 @@ void FHEController::generate_context(int log_ring, int log_scale, int log_primes
     parameters.SetScalingTechnique(FLEXIBLEAUTO);
     parameters.SetFirstModSize(firstMod);
 
-    uint32_t approxBootstrapDepth = 4 + 4; //During EvalRaise, Chebyshev, DoubleAngle
 
     uint32_t levelsUsedBeforeBootstrap = get_relu_depth(relu_deg) + 3;
 
@@ -209,7 +208,7 @@ void FHEController::generate_context(int log_ring, int log_scale, int log_primes
     write_to_file("../" + parameters_folder + "/level_budget.txt", to_string(level_budget[0]) + "," + to_string(level_budget[1]));
 
     circuit_depth = levelsUsedBeforeBootstrap +
-                    FHECKKSRNS::GetBootstrapDepth(approxBootstrapDepth, level_budget, SPARSE_TERNARY);
+                    FHECKKSRNS::GetBootstrapDepth(level_budget, SPARSE_ENCAPSULATED) - 1;
 
     cout << endl << "Ciphertexts depth: " << circuit_depth << ", available multiplications: "
          << levelsUsedBeforeBootstrap - 2 << endl;
@@ -317,7 +316,7 @@ void FHEController::load_server_context(bool verbose) {
     level_budget[1] = budget.at(2) - '0';
     const uint32_t levelsUsedBeforeBootstrap = get_relu_depth(relu_degree) + 3;
     circuit_depth = levelsUsedBeforeBootstrap +
-        FHECKKSRNS::GetBootstrapDepth(8, level_budget, SPARSE_TERNARY);
+        FHECKKSRNS::GetBootstrapDepth(level_budget, SPARSE_ENCAPSULATED) - 1;
     num_slots = 1 << 14;
     record_benchmark_metadata();
     OperationProfiler::instance().sampleResources("context_loaded");
@@ -349,7 +348,7 @@ void FHEController::test_context() {
 
     num_slots = 1 << 14;
 
-    parameters.SetSecretKeyDist(SPARSE_TERNARY);
+    parameters.SetSecretKeyDist(SPARSE_ENCAPSULATED);
     parameters.SetSecurityLevel(lbcrypto::HEStd_128_classic);
     parameters.SetNumLargeDigits(2);
     parameters.SetRingDim(1 << 16);
@@ -365,11 +364,10 @@ void FHEController::test_context() {
     parameters.SetScalingTechnique(rescaleTech);
     parameters.SetFirstModSize(firstMod);
 
-    uint32_t approxBootstrapDepth = 8;
 
     uint32_t levelsUsedBeforeBootstrap = get_relu_depth(59) + 3;
 
-    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(approxBootstrapDepth, level_budget, SPARSE_TERNARY);
+    circuit_depth = levelsUsedBeforeBootstrap + FHECKKSRNS::GetBootstrapDepth(level_budget, SPARSE_ENCAPSULATED) - 1;
 
     parameters.SetMultiplicativeDepth(circuit_depth);
 
@@ -497,14 +495,6 @@ void FHEController::load_rotation_keys(const string& filename, bool verbose) {
 }
 
 namespace {
-// m_FHE is protected in SchemeBase and OpenFHE 1.0.4 has no public accessor. A derived class may
-// name the member, so this reaches it without patching the library.
-struct SchemeFheAccess : SchemeBase<DCRTPoly> {
-    static std::shared_ptr<FHEBase<DCRTPoly>> get(const SchemeBase<DCRTPoly>& scheme) {
-        return scheme.*(&SchemeFheAccess::m_FHE);
-    }
-};
-
 // malloc_trim only affects glibc malloc. Under tcmalloc the freed pages stay resident unless they
 // are released through its own entry point, which is absent in a glibc build.
 void returnFreeMemoryToSystem() {
@@ -517,10 +507,10 @@ void returnFreeMemoryToSystem() {
 }  // namespace
 
 void FHEController::clear_bootstrapping_and_rotation_keys(int bootstrap_num_slots) {
-    // The precomputation of a stage is never used again once the next stage starts. Bootstrap
-    // only reads this map and no worker is running here, because the stages run one at a time.
-    const auto fhe = std::dynamic_pointer_cast<FHECKKSRNS>(SchemeFheAccess::get(*context->GetScheme()));
-    if (fhe) fhe->m_bootPrecomMap.erase(static_cast<uint32_t>(bootstrap_num_slots));
+    // The precomputation of a stage is never used again once the next stage starts, and no worker
+    // is running here, because the stages run one at a time.
+    (void)bootstrap_num_slots;
+    context->ClearBootstrapPrecom();
 
     clear_rotation_keys();
 }
@@ -631,7 +621,8 @@ Ctxt FHEController::add(const Ctxt &c1, const Ctxt &c2) {
 
 Ctxt FHEController::add(const Ctxt &c, const Ptxt &p) {
     ProfileScope profile("eval_add", "controller_eval_add_plain");
-    return context->EvalAdd(c, p);
+    Ptxt plaintext = p;  // EvalAdd takes a non-const reference in OpenFHE 1.6
+    return context->EvalAdd(c, plaintext);
 }
 
 Ctxt FHEController::mult(const Ctxt &c1, double d) {

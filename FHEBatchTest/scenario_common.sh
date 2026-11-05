@@ -84,10 +84,6 @@ stop_collector() {
     wait "${COLLECTOR_PID:-}" 2>/dev/null || true
 }
 
-show_machine() {
-    echo "  Machine: $(lscpu | awk -F: '/^Model name/ {gsub(/^ +/,"",$2); print $2}'), $(nproc) CPUs, $(awk '/MemTotal:/ {printf "%.0f", $2/1048576}' /proc/meminfo) GiB RAM"
-}
-
 show_security_split() {
     note "The secret key exists only on the client side:"
     echo "    client has secret-key.txt: $([[ -f "$CLIENT_KEYS/secret-key.txt" ]] && echo yes || echo no)"

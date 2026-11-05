@@ -59,24 +59,6 @@ def clock(seconds):
     return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
 
-def read_latest_resources(path):
-    """Returns the newest row of resources.csv, or None."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            rows = handle.readlines()
-        if len(rows) < 2:
-            return None
-        return dict(zip(rows[0].strip().split(","), rows[-1].strip().split(",")))
-    except OSError:
-        return None
-
-
-def resources_text(row):
-    if not row:
-        return "CPU -  RAM -"
-    return f"CPU {row['cpu_busy_percent']}%  RAM {row['ram_used_gib']} GiB  swap {row['swap_used_mib']} MiB"
-
-
 # ---------------------------------------------------------------- collect
 
 
@@ -210,10 +192,9 @@ class Console:
 class SingleView:
     """Scenario 1: every important step of one image, in order."""
 
-    def __init__(self, console, resources):
-        self.console, self.resources = console, resources
+    def __init__(self, console):
+        self.console = console
         self.bootstraps = self.relus = self.convolutions = 0
-        self.last_monitor = time.monotonic()
 
     def format_event(self, event):
         kind, name = event["kind"], event["name"]
@@ -251,11 +232,7 @@ class SingleView:
             self.console.line("ERROR: " + line.rstrip())
 
     def tick(self):
-        if time.monotonic() - self.last_monitor >= 30:
-            self.last_monitor = time.monotonic()
-            row = read_latest_resources(self.resources)
-            if row:
-                self.console.line(f"           Monitor  {resources_text(row)}  server threads {row['server_threads']}")
+        pass
 
     def finish(self):
         pass
@@ -264,8 +241,8 @@ class SingleView:
 class BatchView:
     """Scenario 2: one row per image. Redraws in place on a terminal, prints at stage ends otherwise."""
 
-    def __init__(self, console, resources, image_names, live):
-        self.console, self.resources, self.live = console, resources, live
+    def __init__(self, console, image_names, live):
+        self.console, self.live = console, live
         self.names = image_names
         self.images = {i + 1: {"layer": "waiting", "boot": 0, "relu": 0, "conv": 0} for i in range(len(image_names))}
         self.stages, self.errors = [], []
@@ -314,10 +291,9 @@ class BatchView:
         return "\n".join(rows)
 
     def draw(self):
-        row = read_latest_resources(self.resources)
         frame = [
             "SCENE 3: Server processes 10 encrypted images at once",
-            f"Elapsed {clock(time.monotonic() - self.started)}   {resources_text(row)}   {self.key_note}",
+            f"Elapsed {clock(time.monotonic() - self.started)}   {self.key_note}",
             "",
             self.table(),
             "",
@@ -386,8 +362,10 @@ class FullView:
         if "STAGED FULL-VAL SUMMARY" in text:
             self.summary = True
             self.progress()
-        if self.summary or text.startswith(("Preflight", "Dataset:", "Image workers:", "Batch size:", "Batch count:", "Run directory", "Available RAM:", "Free disk:")):
+        if self.summary or text.startswith(("Preflight", "Dataset:", "Batch size:", "Batch count:")):
             self.console.line(text)
+            if text.startswith("Results CSV:"):
+                self.summary = False
         elif ERROR.search(line):
             self.console.line("ERROR: " + text)
 
@@ -401,10 +379,10 @@ class FullView:
 def run_filter(arguments):
     console = Console(arguments.console)
     if arguments.mode == "single":
-        view = SingleView(console, arguments.resources)
+        view = SingleView(console)
     elif arguments.mode == "batch":
         names = Path(arguments.images).read_text(encoding="utf-8").split()
-        view = BatchView(console, arguments.resources, names, arguments.live)
+        view = BatchView(console, names, arguments.live)
     else:
         view = FullView(console, arguments.results, arguments.total)
     pending = b""
@@ -659,7 +637,6 @@ def main():
     command = commands.add_parser("filter")
     command.add_argument("--mode", choices=["single", "batch", "full"], required=True)
     command.add_argument("--console", required=True)
-    command.add_argument("--resources", default="")
     command.add_argument("--images", default="")
     command.add_argument("--results", default="")
     command.add_argument("--total", type=int, default=190)

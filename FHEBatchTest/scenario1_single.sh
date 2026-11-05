@@ -2,7 +2,8 @@
 set -Eeuo pipefail
 # Scenario 1: one image, from encryption through encrypted inference to decryption.
 # Usage:    ./scenario1_single.sh [Handgun/2001_0.png | path to an image]
-# Options:  DEMO_PAUSE=1 waits for Enter between scenes. DEMO_DELAY=<seconds>. FINAL_RUN_ROOT=<folder>.
+# Runs by itself, DEMO_DELAY seconds between scenes (default 3). Options: DEMO_DELAY=<seconds>.
+#           DEMO_PAUSE=1 waits for Enter between scenes. FINAL_RUN_ROOT=<folder>.
 #           DEMO_TUNED=0 uses the default OpenMP threads instead of 16 pinned threads.
 # Takes about 9 minutes (measured: 518 s of inference with 16 pinned threads).
 
@@ -20,7 +21,6 @@ clear 2>/dev/null || true
 capture_console "$RUN/console.log"
 
 bold "DEMO: Handgun/Knife classification on fully encrypted data (CKKS, OpenFHE 1.6.0, ResNet-20)"
-show_machine
 echo "  Logs of this run: $RUN"
 write_info "$RUN" "title=Scenario 1: single encrypted image" "started=$(date '+%Y-%m-%d %H:%M:%S')" \
     "commit=$(git -C "$BACKEND" rev-parse --short HEAD 2>/dev/null)" "openfhe=OpenFHE 1.6.0, CKKS, ring 2^16, ResNet-20, 21 bootstraps, 19 ReLU of degree 59"
@@ -60,7 +60,7 @@ flush_console
 start=$(date +%s.%N)
 (cd "$SERVER_DIR"; FHE_BINARY_WEIGHTS=1 ./FHEServer infer "$KEYSET" "$RUN/data/input.bin" "$RUN/data/result.bin" 1) 2>&1 \
     | tee "$RUN/server_full.log" \
-    | python3 "$TOOLS" filter --mode single --console "$RUN/console.log" --resources "$RUN/resources.csv" 9>&- >&3 \
+    | python3 "$TOOLS" filter --mode single --console "$RUN/console.log" 9>&- >&3 \
     || die "the server stopped with an error. See $RUN/server_full.log"
 end=$(date +%s.%N)
 stop_collector
@@ -94,7 +94,6 @@ python3 "$TOOLS" summary --run "$RUN"
 
 scene 5 "Summary"
 echo "  Inference time for one image: $INFER_SECONDS s"
-awk -F, 'NR>1 && $6>0 {sum+=$3; n++; if ($3>peak) peak=$3; if ($6>rss) rss=$6} END {if (n) printf "  CPU: mean %.0f%%, peak %d%%.  Server memory: peak %.1f GiB\n", sum/n, peak, rss}' "$RUN/resources.csv"
 echo "  Full validation set (190 images, measured): 174/190 = 91.58% correct, 105.4 s per image at 16 images at once"
 echo "  All logs: $RUN"
 finish_console

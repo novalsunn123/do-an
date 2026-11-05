@@ -2,7 +2,8 @@
 set -Eeuo pipefail
 # Scenario 2: 10 images in one batch, processed in parallel on ciphertexts.
 # Usage:    ./scenario2_batch10.sh
-# Options:  DEMO_PAUSE=1 waits for Enter between scenes. DEMO_DELAY=<seconds>. FINAL_RUN_ROOT=<folder>.
+# Runs by itself, DEMO_DELAY seconds between scenes (default 3). Options: DEMO_DELAY=<seconds>.
+#           DEMO_PAUSE=1 waits for Enter between scenes. FINAL_RUN_ROOT=<folder>.
 # Takes about 19 minutes (measured: 1093 s of inference for the batch).
 # The 10 images are fixed: 5 Handgun and 5 Knife, all classified correctly in the 190-image run.
 
@@ -19,7 +20,6 @@ clear 2>/dev/null || true
 capture_console "$RUN/console.log"
 
 bold "DEMO: 10 images in one batch, processed in parallel on encrypted data (CKKS, OpenFHE 1.6.0, ResNet-20)"
-show_machine
 echo "  Logs of this run: $RUN"
 write_info "$RUN" "title=Scenario 2: 10 encrypted images in parallel" "started=$(date '+%Y-%m-%d %H:%M:%S')" \
     "commit=$(git -C "$BACKEND" rev-parse --short HEAD 2>/dev/null)" "openfhe=OpenFHE 1.6.0, CKKS, ring 2^16, ResNet-20, 21 bootstraps, 19 ReLU of degree 59"
@@ -56,7 +56,7 @@ LIVE=(); if [[ -t 3 ]]; then LIVE=(--live); fi
 start=$(date +%s.%N)
 (cd "$SERVER_DIR"; FHE_BINARY_WEIGHTS=1 ./FHEServer infer_batch "$KEYSET" "$RUN/manifest.tsv" "$RUN/data/checkpoints" "$RUN/metrics.tsv" 1) 2>&1 \
     | tee "$RUN/server_full.log" \
-    | python3 "$TOOLS" filter --mode batch "${LIVE[@]}" --console "$RUN/console.log" --resources "$RUN/resources.csv" --images "$RUN/images.txt" 9>&- >&3 \
+    | python3 "$TOOLS" filter --mode batch "${LIVE[@]}" --console "$RUN/console.log" --images "$RUN/images.txt" 9>&- >&3 \
     || die "the server stopped with an error. See $RUN/server_full.log"
 end=$(date +%s.%N)
 stop_collector
@@ -96,7 +96,6 @@ python3 "$TOOLS" summary --run "$RUN"
 scene 5 "Summary"
 echo "  Batch inference: $BATCH_SECONDS s, $PER_IMAGE s per image"
 echo "  For comparison, one image on its own takes about 518 s (measured once)"
-awk -F, 'NR>1 && $6>0 {sum+=$3; n++; if ($3>peak) peak=$3; if ($6>rss) rss=$6; if ($5>swap) swap=$5} END {if (n) printf "  CPU: mean %.0f%%, peak %d%%.  Server memory: peak %.1f GiB.  Machine swap: peak %d MiB\n", sum/n, peak, rss, swap}' "$RUN/resources.csv"
 echo "  Full validation set (190 images, measured): 174/190 = 91.58% correct, 105.4 s per image at 16 images at once"
 echo "  All logs: $RUN"
 finish_console

@@ -41,7 +41,7 @@ class ParseTraceTest(unittest.TestCase):
 
 class SingleViewTest(unittest.TestCase):
     def make(self, directory):
-        return tools.SingleView(tools.Console(Path(directory) / "console.log"), "")
+        return tools.SingleView(tools.Console(Path(directory) / "console.log"))
 
     def test_counts_and_hides(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as screen:
@@ -73,7 +73,7 @@ class SingleViewTest(unittest.TestCase):
 class BatchViewTest(unittest.TestCase):
     def test_tracks_each_image_and_stage(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as screen:
-            view = tools.BatchView(tools.Console(Path(directory) / "console.log"), "", ["Handgun/a.png", "Knife/b.png", "Knife/c.png"], False)
+            view = tools.BatchView(tools.Console(Path(directory) / "console.log"), ["Handgun/a.png", "Knife/b.png", "Knife/c.png"], False)
             view.feed(TAGGED)
             view.feed("[trace +   13.0s] [image 01] bootstrap     bootstrap_16384_slots  took 30.00 s  level 22->15  [Layer 1]")
             view.feed("[stage layer1] wall 266.571 s, images summed 2661.602 s, workers 10")
@@ -101,6 +101,21 @@ class FullViewTest(unittest.TestCase):
         self.assertIn("Progress: 2/4 images | correct 1/2 (50.00%) | decrypt errors 0 | 105.0 s/image", text)
         self.assertIn("===== Batch x-002", text)
         self.assertNotIn("relu", text)
+
+    def test_hides_machine_usage(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as screen:
+            view = tools.FullView(tools.Console(Path(directory) / "console.log"), Path(directory) / "results.csv", 4)
+            view.feed("Preflight OK")
+            view.feed("Available RAM: 29.73 GiB")
+            view.feed("========== STAGED FULL-VAL SUMMARY ==========")
+            view.feed("Accuracy:        2/2 (100.00%)")
+            view.feed("Results CSV:     /tmp/results.csv")
+            view.feed("stage    n  proc CPU mean  RSS max GB")
+            text = screen.getvalue()
+        self.assertIn("Preflight OK", text)
+        self.assertIn("Accuracy:", text)
+        self.assertNotIn("RAM", text)
+        self.assertNotIn("CPU", text)
 
 
 class SplitTest(unittest.TestCase):

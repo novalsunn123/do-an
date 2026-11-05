@@ -3,7 +3,7 @@
 Run all commands from `FHEClient/build`.
 
 ```bash
-cmake -S .. -B . -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/usr/local
+cmake -S .. -B . -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$OPENFHE_PREFIX"
 cmake --build . -j2
 
 # Creates ../keys_exp1 (all keys) and ../server_keys_exp1 (no secret key).

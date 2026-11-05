@@ -74,6 +74,13 @@ void export_server_keys(const std::string& client_folder, const std::string& ser
 void generate_keys(const std::string& experiment) {
     const int id = std::stoi(experiment);
     if (id < 1 || id > 4) throw std::runtime_error("Experiment must be 1, 2, 3, or 4");
+    // Experiments 2 to 4 keep their OpenFHE 1.0.4 values below, which OpenFHE 1.6.0 rejects: logQP is
+    // over its 128-bit table. They need a larger digit count and a new validation run.
+    if (id != 1) {
+        throw std::runtime_error("Experiment " + experiment +
+                                 " is not available on OpenFHE 1.6.0: its parameters exceed the 128-bit "
+                                 "security table. Use experiment 1, or see build.md.");
+    }
 
     const std::string folder = key_folder(experiment);
     if (fs::exists("../" + folder) && !fs::is_empty("../" + folder)) {
@@ -83,10 +90,10 @@ void generate_keys(const std::string& experiment) {
 
     FHEController controller;
     controller.parameters_folder = folder;
-    if (id == 1) controller.generate_context(16, 56, 52, 4, 3, 3, 59, true);
-    if (id == 2) controller.generate_context(16, 50, 46, 3, 4, 4, 200, true);
-    if (id == 3) controller.generate_context(16, 50, 46, 3, 5, 4, 119, true);
-    if (id == 4) controller.generate_context(16, 48, 44, 2, 4, 4, 59, true);
+    controller.generate_context(16, 56, 52, 4, 3, 3, 59, true);
+    // OpenFHE 1.0.4 values, not usable on 1.6.0:
+    //   experiment 2: (16, 50, 46, 3, 4, 4, 200), experiment 3: (16, 50, 46, 3, 5, 4, 119),
+    //   experiment 4: (16, 48, 44, 2, 4, 4, 59)
 
     const auto& layer1_keys = fhe_rotation_keys::find("rotations-layer1.bin");
     controller.generate_bootstrapping_and_rotation_keys(

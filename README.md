@@ -22,7 +22,27 @@ server chỉ nhận public/evaluation keys và thực hiện suy luận trên ci
 - `LowMemoryFHEWeaponResNet20_v1`: ResNet-20 hai lớp `Handgun`/`Knife`, dữ liệu
   train/validation, mã nguồn fine-tune và checkpoint FHE đã chọn.
 
-## Kết quả thử nghiệm nhiều ảnh
+## Kết quả bản hiện tại (OpenFHE 1.6.0)
+
+Chạy đủ 190 ảnh validation trên Xeon E5-2696 v4, 32 vCPU, 31 GiB RAM, 16 ảnh cùng lúc:
+
+| Chỉ số | Giá trị |
+|---|---:|
+| Độ chính xác | 174/190 = 91,58% (Handgun 89/100, Knife 85/90) |
+| Lỗi giải mã | 0 |
+| Suy luận mỗi ảnh | 105,4 giây |
+| RSS đỉnh | 26,2 GiB |
+
+Lệnh chạy lại:
+
+```bash
+cd FHEBatchTest
+FHE_IMAGE_PARALLEL=16 FHE_WORKER_PIN=1 bash ./run_full_val_staged.sh 16 1
+```
+
+Mục dưới đây là kết quả cũ của bản OpenFHE 1.0.4, giữ lại để đối chiếu.
+
+## Kết quả thử nghiệm nhiều ảnh (bản cũ, OpenFHE 1.0.4)
 
 Kết quả dưới đây lấy từ lần chạy full validation đã lưu tại
 `FHEBatchTest/results/staged_full_val_20260815_000221/summary.txt` và
@@ -53,10 +73,13 @@ cứng hoặc keyset khác nếu chưa kiểm soát cùng điều kiện.
 Cấu hình đã kiểm thử:
 
 - Ubuntu 24.04 x86-64;
-- OpenFHE 1.0.4 cài tại `/usr/local`;
+- OpenFHE 1.6.0 cài vào `$OPENFHE_PREFIX`, xem `FHEBackend-batch-limit/build.md`;
 - GCC/G++ 13, CMake 3.28 và OpenMP;
-- 12 logical CPU, 24 GB RAM và swap dự phòng;
-- ít nhất 18 GB RAM available và 40 GB ổ đĩa trống khi chạy staged batch.
+- 32 vCPU, 31 GiB RAM và swap dự phòng;
+- khi chạy 16 ảnh cùng lúc, RSS đỉnh 26,2 GiB. Máy ít RAM hơn phải giảm số ảnh cùng lúc;
+- ít nhất 40 GB ổ đĩa trống khi chạy staged batch.
+
+Cấu hình 12 CPU và 24 GB RAM chỉ được kiểm thử với bản OpenFHE 1.0.4, chưa thử với 1.6.0.
 
 Hướng dẫn cài OpenFHE, export weights, build, sinh key và chạy một ảnh nằm tại
 [`FHEBackend-batch-limit/build.md`](FHEBackend-batch-limit/build.md).
@@ -70,13 +93,13 @@ Tại thư mục gốc này, sau khi đã đặt text weights vào
 cmake -S FHEBackend-batch-limit/FHEClient \
   -B FHEBackend-batch-limit/FHEClient/build \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH=/usr/local
+  -DCMAKE_PREFIX_PATH="$OPENFHE_PREFIX"
 cmake --build FHEBackend-batch-limit/FHEClient/build --parallel 2
 
 cmake -S FHEBackend-batch-limit/FHEServer \
   -B FHEBackend-batch-limit/FHEServer/build \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH=/usr/local
+  -DCMAKE_PREFIX_PATH="$OPENFHE_PREFIX"
 cmake --build FHEBackend-batch-limit/FHEServer/build --parallel 2
 
 ctest --test-dir FHEBackend-batch-limit/FHEServer/build --output-on-failure

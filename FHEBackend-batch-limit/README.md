@@ -79,7 +79,7 @@ không nên so sánh giữa hai commit nếu môi trường/keyset/test image kh
 ## Dữ liệu không nằm trong Git
 
 Repository source hiện rất nhỏ; dung lượng local chủ yếu đến từ keyset khoảng
-23 GB và weights khoảng 1,3 GB. `.gitignore` loại trừ:
+28 GB và weights khoảng 1,3 GB. `.gitignore` loại trừ:
 
 - build output và `packed-weights.bin`;
 - client/server keysets, đặc biệt `secret-key.txt`;

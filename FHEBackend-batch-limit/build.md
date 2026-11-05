@@ -9,35 +9,50 @@ ciphertext, kết quả, checkpoint trung gian và build output không nằm tro
 Cấu hình đã được kiểm thử:
 
 - Ubuntu 24.04 x86-64;
-- 12 logical CPU;
-- 24 GB RAM và swap dự phòng;
+- 32 vCPU;
+- 31 GiB RAM và swap dự phòng (12 CPU và 24 GB RAM chỉ được kiểm thử với bản 1.0.4, chưa thử với 1.6.0);
 - CMake 3.28, GCC/G++ 13 với C++17 và OpenMP;
-- OpenFHE 1.0.4 cài dưới `/usr/local`;
+- OpenFHE 1.6.0 cài vào một thư mục riêng (`$OPENFHE_PREFIX`), code nhánh này không build với 1.0.4;
 - tối thiểu khoảng 30 GB trống để sinh một keyset và chạy inference đơn;
 - nên còn ít nhất 40 GB trống và 18 GB RAM available khi chạy staged batch.
 
 Không nên chạy đồng thời hai tiến trình `FHEServer`: mỗi inference có thể đạt
 khoảng 18.7 GB peak RSS trên cấu hình đã đo.
 
-## 2. Cài OpenFHE 1.0.4
+## 2. Cài OpenFHE 1.6.0
+
+Bản build dưới đây bật `WITH_NATIVEOPT` và `WITH_TCM`, là cấu hình đã dùng để đo. `WITH_TCM` cần
+`autoconf`, `automake`, `libtool`. `WITH_NATIVEOPT` biên dịch riêng cho CPU của máy build, nên phải
+build lại khi đổi máy.
 
 ```bash
-git clone --branch v1.0.4 --depth 1 \
+export OPENFHE_PREFIX=/opt/openfhe-1.6.0
+
+git clone --branch v1.6.0 --depth 1 \
   https://github.com/openfheorg/openfhe-development.git
 
 cmake -S openfhe-development -B openfhe-development/build \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/usr/local
+  -DCMAKE_INSTALL_PREFIX="$OPENFHE_PREFIX" \
+  -DBUILD_UNITTESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_BENCHMARKS=OFF \
+  -DWITH_NATIVEOPT=ON -DWITH_TCM=ON
 
-cmake --build openfhe-development/build --parallel 2
+cmake --build openfhe-development/build --target tcm --parallel "$(nproc)"
+cmake --build openfhe-development/build --parallel "$(nproc)"
 sudo cmake --install openfhe-development/build
+sudo ln -sf libtcmalloc_minimal.so "$OPENFHE_PREFIX/lib/libtcmalloc.so"
 ```
 
 Kiểm tra package CMake:
 
 ```bash
-find /usr/local -name 'OpenFHEConfig.cmake' -print
+find "$OPENFHE_PREFIX" -name 'OpenFHEConfig.cmake' -print
 ```
+
+Chỉ experiment 1 chạy được trên 1.6.0. Tham số cũ của experiment 2, 3, 4 bị từ chối vì logQP vượt
+bảng 128-bit, nên `FHEClient generate_keys` báo lỗi với các experiment này. Muốn dùng lại phải tăng
+`dnum` (experiment 2 và 3 cần ít nhất 5, experiment 4 cần ít nhất 3, theo thử nghiệm chỉ tạo context)
+rồi kiểm tra lại bằng một lần suy luận thật.
 
 Các key/ciphertext được serialize bằng một crypto context cụ thể. Không trộn
 artifacts tạo bởi phiên bản OpenFHE hoặc keyset khác nhau.
@@ -139,7 +154,7 @@ cp -a LowMemoryFHEWeaponResNet20_v1/weights/. \
 
 cmake -S fhe-backend/FHEServer -B fhe-backend/FHEServer/build \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH=/usr/local
+  -DCMAKE_PREFIX_PATH="$OPENFHE_PREFIX"
 cmake --build fhe-backend/FHEServer/build --parallel 2
 ```
 
@@ -153,12 +168,12 @@ Chạy tại root của repository:
 ```bash
 cmake -S FHEClient -B FHEClient/build \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH=/usr/local
+  -DCMAKE_PREFIX_PATH="$OPENFHE_PREFIX"
 cmake --build FHEClient/build --parallel 2
 
 cmake -S FHEServer -B FHEServer/build \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH=/usr/local
+  -DCMAKE_PREFIX_PATH="$OPENFHE_PREFIX"
 cmake --build FHEServer/build --parallel 2
 ```
 
@@ -194,7 +209,7 @@ Lệnh tạo:
 - `FHEClient/keys_exp1`: toàn bộ keyset, bao gồm `secret-key.txt`;
 - `FHEClient/server_keys_exp1`: chỉ public/evaluation keys dành cho server.
 
-Trên cùng filesystem có thể dùng hard link để không nhân đôi khoảng 23 GB:
+Trên cùng filesystem có thể dùng hard link để không nhân đôi khoảng 28 GB:
 
 ```bash
 mkdir -p FHEServer/keys_exp1

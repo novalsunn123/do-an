@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Build OpenFHE v1.0.4 into its own prefix so two builds can be compared.
+# Build OpenFHE into its own prefix so two builds can be compared. Source: v1.6.0 for this branch.
 #
 # Usage:
 #   tools/build_openfhe.sh --profile default|optimized --source <openfhe-dir> --prefix <install-dir>

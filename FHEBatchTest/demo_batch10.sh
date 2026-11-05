@@ -3,7 +3,7 @@ set -Eeuo pipefail
 # Demo kịch bản 2: 10 ảnh trong một batch, cả 10 ảnh được xử lý song song trên bản mã.
 # Cách dùng:  ./demo_batch10.sh
 # Biến tùy chọn: DEMO_PAUSE=1 (chờ Enter giữa các cảnh), DEMO_DELAY=<giây>, FHE_SERVER_BUILD.
-# Thời gian chạy khoảng 20 phút trên OpenFHE 1.6.0 (ước tính, chưa đo với đúng 10 ảnh cùng lúc).
+# Thời gian chạy khoảng 19 phút trên OpenFHE 1.6.0 (đo được: suy luận 1093 giây cho cả batch).
 # 10 ảnh cố định: 5 Handgun + 5 Knife, đều được dự đoán đúng trong lần chạy 190 ảnh trước.
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/demo_common.sh"
@@ -14,9 +14,9 @@ OUT="$SCRIPT_DIR/results/demo_batch10_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$OUT/inputs" "$OUT/results"
 
 clear || true
-bold "DEMO: 10 ảnh trong một batch, xử lý song song trên dữ liệu mã hóa (CKKS, OpenFHE 1.0.4, ResNet-20)"
+bold "DEMO: 10 ảnh trong một batch, xử lý song song trên dữ liệu mã hóa (CKKS, OpenFHE 1.6.0, ResNet-20)"
 check_environment
-echo "  Máy: $(lscpu | awk -F: '/Model name/ {gsub(/^ +/,"",$2); print $2}'), $(nproc) luồng, $(awk '/MemTotal:/ {printf "%.0f", $2/1048576}' /proc/meminfo) GiB RAM"
+echo "  Máy: $(lscpu | awk -F: '/^Model name/ {gsub(/^ +/,"",$2); print $2}'), $(nproc) luồng, $(awk '/MemTotal:/ {printf "%.0f", $2/1048576}' /proc/meminfo) GiB RAM"
 pause
 
 scene 1 "Danh sách 10 ảnh"
@@ -72,7 +72,7 @@ pause
 
 scene 5 "Tổng kết"
 echo "  Suy luận cả batch: $BATCH_SECONDS s, trung bình $(awk -v s="$BATCH_SECONDS" 'BEGIN{printf "%.1f", s/10}') s mỗi ảnh"
-echo "  Tham chiếu: chạy tuần tự từng ảnh khoảng 456 s mỗi ảnh (đã đo trên 4 ảnh)"
+echo "  Tham chiếu: chạy riêng một ảnh khoảng 518 s (đã đo một lần)"
 awk -F, 'NR>1{ if($2>mc)mc=$2; if($3>mr)mr=$3; if($4>ms)ms=$4; sc+=$2; n++ } END{ if(n) printf "  CPU trung bình %.0f%%, đỉnh %d%%; RAM đỉnh %.1f GiB; swap đỉnh %d MiB\n", sc/n, mc, mr, ms }' "$OUT/monitor.csv"
 echo "  Tham chiếu đã đo trên 190 ảnh: 174/190 = 91,58%, 105,4 s mỗi ảnh (16 ảnh cùng lúc)"
 echo "  Toàn bộ log và benchmark: $OUT"

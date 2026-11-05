@@ -4,7 +4,7 @@ set -Eeuo pipefail
 # Cách dùng:  ./demo_single.sh [Handgun/2001_0.png | đường dẫn ảnh]
 # Biến tùy chọn: DEMO_PAUSE=1 (chờ Enter giữa các cảnh), DEMO_DELAY=<giây>, FHE_SERVER_BUILD,
 #                DEMO_TUNED=0 để dùng cấu hình luồng mặc định thay vì 16 luồng có ghim.
-# Thời gian chạy khoảng 8 phút (chạy tuần tự trên OpenFHE 1.6.0 đo được 456 giây mỗi ảnh).
+# Thời gian chạy khoảng 9 phút (đo trên OpenFHE 1.6.0: suy luận 518 giây với 16 luồng có ghim, 527 giây với mặc định).
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/demo_common.sh"
 
@@ -16,9 +16,9 @@ OUT="$SCRIPT_DIR/results/demo_single_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$OUT"
 
 clear || true
-bold "DEMO: Phân loại ảnh Handgun/Knife trên dữ liệu được mã hóa hoàn toàn (CKKS, OpenFHE 1.0.4, ResNet-20)"
+bold "DEMO: Phân loại ảnh Handgun/Knife trên dữ liệu được mã hóa hoàn toàn (CKKS, OpenFHE 1.6.0, ResNet-20)"
 check_environment
-echo "  Máy: $(lscpu | awk -F: '/Model name/ {gsub(/^ +/,"",$2); print $2}'), $(nproc) luồng, $(awk '/MemTotal:/ {printf "%.0f", $2/1048576}' /proc/meminfo) GiB RAM"
+echo "  Máy: $(lscpu | awk -F: '/^Model name/ {gsub(/^ +/,"",$2); print $2}'), $(nproc) luồng, $(awk '/MemTotal:/ {printf "%.0f", $2/1048576}' /proc/meminfo) GiB RAM"
 pause
 
 scene 1 "Ảnh đầu vào"

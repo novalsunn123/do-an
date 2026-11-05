@@ -51,6 +51,7 @@ show_security_split() {
 start_monitor() {  # start_monitor <csv-file>
     MONITOR_CSV="$1"; echo "time,cpu_busy_percent,ram_used_gib,swap_used_mib" > "$MONITOR_CSV"
     (
+        exec 9>&-  # Its sleep would otherwise keep batch_test.lock after the demo ends.
         while true; do
             read -r _ u1 n1 s1 i1 w1 q1 sq1 _ < /proc/stat; sleep 1
             read -r _ u2 n2 s2 i2 w2 q2 sq2 _ < /proc/stat

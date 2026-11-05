@@ -13,8 +13,8 @@ set -Eeuo pipefail
 #   FHE_BASELINE_RUN=<dir>  Compare the final benchmark summary with this earlier run.
 #   FHE_OMP_THREADS=<n>     Export OMP_NUM_THREADS for the server.
 #   FHE_OMP_PIN=1           Export OMP_PROC_BIND=close and OMP_PLACES=cores for the server.
-#   FHE_SERVER_BUILD=<dir>  FHEServer build directory under FHEServer/ (default: build). Use
-#                           build-opt for the NATIVEOPT+TCM OpenFHE build.
+#   FHE_SERVER_BUILD=<dir>  FHEServer build directory under FHEServer/. Default: build-opt if it
+#                           holds a server binary, otherwise build.
 #   FHE_IMAGE_PARALLEL=<n>  Process n images of a batch at the same time, sharing the loaded keys
 #                           (default 1 = sequential). Do not combine with FHE_OMP_PIN=1.
 #   FHE_INNER_THREADS=<n>   OpenMP threads per image when FHE_IMAGE_PARALLEL > 1
@@ -55,7 +55,10 @@ fi
 CLIENT_ROOT="$BACKEND/FHEClient"
 SERVER_ROOT="$BACKEND/FHEServer"
 CLIENT_BIN="$CLIENT_ROOT/build/FHEClient"
-SERVER_BUILD="${FHE_SERVER_BUILD:-build}"
+SERVER_BUILD="${FHE_SERVER_BUILD:-}"
+if [[ -z "$SERVER_BUILD" ]]; then
+    if [[ -x "$SERVER_ROOT/build-opt/FHEServer" ]]; then SERVER_BUILD="build-opt"; else SERVER_BUILD="build"; fi
+fi
 SERVER_BIN="$SERVER_ROOT/$SERVER_BUILD/FHEServer"
 CLIENT_KEYS="$CLIENT_ROOT/keys_exp${KEYSET}"
 SERVER_KEYS="$SERVER_ROOT/keys_exp${KEYSET}"

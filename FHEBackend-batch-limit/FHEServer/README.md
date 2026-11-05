@@ -6,7 +6,7 @@ directory must not contain `secret-key.txt`.
 Run from `FHEServer/build`:
 
 ```bash
-cmake -S .. -B . -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/usr/local
+cmake -S .. -B . -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$OPENFHE_PREFIX"
 cmake --build . -j2
 
 ./FHEServer infer 1 \

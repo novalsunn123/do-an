@@ -22,6 +22,7 @@ set -Eeuo pipefail
 #   FHE_TIMELINE_SECONDS=<s> Seconds between CPU/RAM samples in fhe-benchmark-timeline.csv
 #                           (default 5, 0 disables).
 #   FHE_SYSMON=0            Do not record vmstat (every 10 s) next to the benchmark files.
+#   FHE_RUN_DIR=<dir>       Put a new run in this folder instead of results/staged_full_val_<time>.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 WORKSPACE="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
@@ -156,7 +157,7 @@ flock -n 9 || die "Another FHEBatchTest process holds batch_test.lock"
 
 if [[ "$MODE" != "resume" ]]; then
     RUN_ID="$(date +%Y%m%d_%H%M%S)"
-    RUN_DIR="$RESULTS_ROOT/staged_full_val_${RUN_ID}"
+    RUN_DIR="${FHE_RUN_DIR:-$RESULTS_ROOT/staged_full_val_${RUN_ID}}"
     mkdir -p "$RUN_DIR"
     printf 'SAVED_BACKEND=%q\nSAVED_BATCH_SIZE=%q\nSAVED_KEYSET=%q\n' \
         "$BACKEND" "$BATCH_SIZE" "$KEYSET" > "$RUN_DIR/run.conf"
@@ -185,7 +186,7 @@ fi
 if [[ ! -s "$RESULTS_CSV" ]]; then
     printf 'image,true_class,handgun_logit,knife_logit,prediction,correct,batch_id,encrypt_seconds,batch_inference_seconds,amortized_inference_seconds,decrypt_seconds,circuit_seconds,layer1_seconds,layer2_seconds,layer3_seconds,final_seconds,status\n' > "$RESULTS_CSV"
 fi
-echo "$RUN_DIR" > "$SCRIPT_DIR/latest_staged_full_val_run.txt"
+if [[ "$RUN_DIR" == "$RESULTS_ROOT"/* ]]; then echo "$RUN_DIR" > "$SCRIPT_DIR/latest_staged_full_val_run.txt"; fi
 echo "Results directory: $RUN_DIR"
 echo "Resume command: $0 --resume '$RUN_DIR'"
 

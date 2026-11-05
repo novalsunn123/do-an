@@ -127,6 +127,10 @@ private:
     std::vector<ImageTiming> images_;
 };
 
+// Tags the trace lines of the calling thread with an image number (1-based). 0 removes the tag.
+// Only affects FHE_TRACE output.
+void setCurrentProfileImage(int image);
+
 class ProfileContextScope {
 public:
     ProfileContextScope(std::string layer, std::string block);

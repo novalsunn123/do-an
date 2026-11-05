@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "Profiler.h"
 
 #include <algorithm>
@@ -25,6 +26,7 @@ using report_format::jsonEscape;
 
 thread_local std::string profile_layer;
 thread_local std::string profile_block;
+thread_local int profile_image = 0;
 
 bool isFalseValue(const std::string& value) {
     return value == "0" || value == "false" || value == "FALSE" ||
@@ -347,8 +349,13 @@ void OperationProfiler::record(ProfileEvent event) {
             const double elapsed =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - started_).count();
             std::ostringstream line;
-            line << "[trace +" << std::fixed << std::setprecision(1) << std::setw(7) << elapsed << "s] "
-                 << std::left << std::setw(13) << event.event_type << std::right << ' ' << event.event_name
+            line << "[trace +" << std::fixed << std::setprecision(1) << std::setw(7) << elapsed << "s] ";
+            if (profile_image > 0) {
+                char tag[24];
+                std::snprintf(tag, sizeof(tag), "[image %02d] ", profile_image);
+                line << tag;
+            }
+            line << std::left << std::setw(13) << event.event_type << std::right << ' ' << event.event_name
                  << "  took " << std::setprecision(2) << event.duration_seconds << " s";
             if (event.level_before && event.level_after) {
                 line << "  level " << *event.level_before << "->" << *event.level_after;
@@ -842,3 +849,5 @@ void ProfileScope::setFile(const std::string& file) {
 }
 
 void ProfileScope::fail() { if (active_) event_.status = "failed"; }
+
+void setCurrentProfileImage(int image) { profile_image = image; }

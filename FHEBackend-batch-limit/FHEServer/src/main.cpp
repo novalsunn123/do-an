@@ -1,3 +1,5 @@
+#include <pthread.h>
+
 #include <atomic>
 #include <cstdlib>
 #include <iostream>
@@ -261,9 +263,18 @@ void runStage(const string& name, vector<BatchJob>& jobs,
     vector<double> image_seconds(jobs.size(), 0.0);
     const auto started = steady_clock::now();
     parallel_images::forEach(jobs.size(), config, [&](size_t position) {
+        const int image = static_cast<int>(jobs[position].index);
+        setCurrentProfileImage(image);
+        if (config.workers > 1) {
+            // Names this worker and the OpenMP threads it starts, so a thread log can tell images apart.
+            char thread_name[16];
+            snprintf(thread_name, sizeof(thread_name), "image-%02d", image);
+            pthread_setname_np(pthread_self(), thread_name);
+        }
         const auto image_started = steady_clock::now();
         work(jobs[position]);
         image_seconds[position] = elapsedSeconds(image_started);
+        setCurrentProfileImage(0);
     });
     const double wall = elapsedSeconds(started);
     double summed = 0.0;

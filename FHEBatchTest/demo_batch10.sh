@@ -3,7 +3,7 @@ set -Eeuo pipefail
 # Demo kịch bản 2: 10 ảnh trong một batch, cả 10 ảnh được xử lý song song trên bản mã.
 # Cách dùng:  ./demo_batch10.sh
 # Biến tùy chọn: DEMO_PAUSE=1 (chờ Enter giữa các cảnh), DEMO_DELAY=<giây>, FHE_SERVER_BUILD.
-# Thời gian chạy khoảng 26 phút (số đo: 1505-1535 s suy luận cho một batch, cộng mã hóa và giải mã).
+# Thời gian chạy khoảng 20 phút trên OpenFHE 1.6.0 (ước tính, chưa đo với đúng 10 ảnh cùng lúc).
 # 10 ảnh cố định: 5 Handgun + 5 Knife, đều được dự đoán đúng trong lần chạy 190 ảnh trước.
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/demo_common.sh"

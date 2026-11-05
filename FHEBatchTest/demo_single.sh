@@ -4,7 +4,7 @@ set -Eeuo pipefail
 # Cách dùng:  ./demo_single.sh [Handgun/2001_0.png | đường dẫn ảnh]
 # Biến tùy chọn: DEMO_PAUSE=1 (chờ Enter giữa các cảnh), DEMO_DELAY=<giây>, FHE_SERVER_BUILD,
 #                DEMO_TUNED=0 để dùng cấu hình luồng mặc định thay vì 16 luồng có ghim.
-# Thời gian chạy khoảng 11-13 phút (số đo: 684-761 giây tùy cấu hình luồng).
+# Thời gian chạy khoảng 8 phút (chạy tuần tự trên OpenFHE 1.6.0 đo được 456 giây mỗi ảnh).
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/demo_common.sh"
 
@@ -42,9 +42,9 @@ note "Mạng ResNet-20 gồm 19 ReLU (xấp xỉ đa thức) và 21 lần bootst
 note "Các dòng [monitor] bên dưới là CPU/RAM thật của máy, in mỗi 30 giây."
 if [[ "${DEMO_TUNED:-1}" == "1" ]]; then
     export OMP_NUM_THREADS=16 OMP_PROC_BIND=close OMP_PLACES=cores
-    note "Cấu hình luồng: 16 luồng có ghim lõi (nhanh nhất đã đo cho một ảnh: 684,5 s)"
+    note "Cấu hình luồng: 16 luồng có ghim lõi"
 else
-    note "Cấu hình luồng: mặc định (đã đo 761,5 s)"
+    note "Cấu hình luồng: mặc định"
 fi
 start_monitor "$OUT/monitor.csv"
 stamp "BẮT ĐẦU suy luận"

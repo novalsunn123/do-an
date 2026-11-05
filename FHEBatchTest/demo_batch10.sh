@@ -72,7 +72,7 @@ pause
 
 scene 5 "Tổng kết"
 echo "  Suy luận cả batch: $BATCH_SECONDS s, trung bình $(awk -v s="$BATCH_SECONDS" 'BEGIN{printf "%.1f", s/10}') s mỗi ảnh"
-echo "  Tham chiếu: chạy tuần tự từng ảnh khoảng 707 s mỗi ảnh (đã đo trên 4 ảnh)"
+echo "  Tham chiếu: chạy tuần tự từng ảnh khoảng 456 s mỗi ảnh (đã đo trên 4 ảnh)"
 awk -F, 'NR>1{ if($2>mc)mc=$2; if($3>mr)mr=$3; if($4>ms)ms=$4; sc+=$2; n++ } END{ if(n) printf "  CPU trung bình %.0f%%, đỉnh %d%%; RAM đỉnh %.1f GiB; swap đỉnh %d MiB\n", sc/n, mc, mr, ms }' "$OUT/monitor.csv"
-echo "  Tham chiếu đã đo trên 190 ảnh: 172/190 = 90,53%, 151,6 s mỗi ảnh"
+echo "  Tham chiếu đã đo trên 190 ảnh: 174/190 = 91,58%, 105,4 s mỗi ảnh (16 ảnh cùng lúc)"
 echo "  Toàn bộ log và benchmark: $OUT"

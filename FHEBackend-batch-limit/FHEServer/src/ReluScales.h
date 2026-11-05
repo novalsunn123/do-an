@@ -10,10 +10,10 @@
 // divides the approximation and bootstrap error going out of the ReLU. Order: stem, then conv1 and
 // residual of each block of layer1, layer2 and layer3.
 //
-// FHE_RELU_SCALES=original  values inherited from the CIFAR-10 circuit (default)
 // FHE_RELU_SCALES=tuned     0.80 / (largest |pre-ReLU| of the training set), from
-//                           LowMemoryFHEWeaponResNet20_v1/training/tune_relu_scales.py.
-//                           The validation set was not used to choose them.
+//                           LowMemoryFHEWeaponResNet20_v1/training/tune_relu_scales.py (default)
+// FHE_RELU_SCALES=original  values inherited from the CIFAR-10 circuit. Some training images leave
+//                           [-1, 1] with these (layer2.1.conv1 reaches 1.20).
 namespace relu_scales {
 
 constexpr int kCount = 19;
@@ -26,8 +26,8 @@ inline const Table kTuned = {0.9040, 0.8264, 0.7955, 0.6257, 0.7236, 0.8728, 0.7
 inline const Table& active() {
     static const Table& table = []() -> const Table& {
         const char* name = std::getenv("FHE_RELU_SCALES");
-        if (name == nullptr || *name == '\0' || std::string(name) == "original") return kOriginal;
-        if (std::string(name) == "tuned") return kTuned;
+        if (name == nullptr || *name == '\0' || std::string(name) == "tuned") return kTuned;
+        if (std::string(name) == "original") return kOriginal;
         throw std::runtime_error("FHE_RELU_SCALES must be original or tuned");
     }();
     return table;

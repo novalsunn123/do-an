@@ -1,5 +1,13 @@
 # Decisions
 
+## 2026-11-05
+
+- **Moved to OpenFHE 1.6.0 with gcc, not clang.** clang was slower for bootstrap with many images at once (49 to 53 s against 43 s).
+- **Raising firstMod alone hurts.** With scale 48, firstMod 54 gave 9.0 bits against 10.4 at 52, and 58 throws. Raising scale and firstMod together (52 and 56) reached about 15 bits.
+- **Depth is `9 + GetBootstrapDepth(budget, dist) - 1`.** That keeps bootstrap output at depth - 9, which the circuit's constants assume.
+- **Tuned scales are the default.** Chosen by logit error and domain margin, not validation accuracy.
+- **Dropped:** transparent huge pages (no gain), BSGS downsample, one-encode-per-batch, batch 20.
+
 ## 2026-11-02
 
 - **Decryption is randomised on purpose.** OpenFHE 1.0.4 adds Gaussian noise in `CKKSPackedEncoding::Decode`. Compare logits only as means of repeated decryptions (30 used so far).

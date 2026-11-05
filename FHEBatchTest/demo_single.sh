@@ -75,5 +75,5 @@ pause
 scene 5 "Tổng kết"
 echo "  Suy luận một ảnh: $INFER_SECONDS s"
 awk -F, 'NR>1{ if($2>mc)mc=$2; if($3>mr)mr=$3; sc+=$2; n++ } END{ if(n) printf "  CPU trung bình %.0f%%, đỉnh %d%%; RAM đỉnh %.1f GiB\n", sc/n, mc, mr }' "$OUT/monitor.csv"
-echo "  Tham chiếu đã đo trên 190 ảnh (10 ảnh cùng lúc): 172/190 = 90,53%, 151,6 s mỗi ảnh"
+echo "  Tham chiếu đã đo trên 190 ảnh (16 ảnh cùng lúc): 174/190 = 91,58%, 105,4 s mỗi ảnh"
 echo "  Toàn bộ log và benchmark: $OUT"

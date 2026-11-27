@@ -38,3 +38,6 @@ core.*
 
 # Cấu hình Claude Code cục bộ
 **/.claude/settings.local.json
+
+# Mẫu log dùng cho test của FHEWeb
+!FHEWeb/tests/steps_sample.log

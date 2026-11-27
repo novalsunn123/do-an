@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suy luận trên ảnh mã hóa</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Phân loại Súng / Dao trên ảnh được mã hóa hoàn toàn</h1>
+    <p class="sub">CKKS (OpenFHE 1.6.0) · ResNet-20 · ảnh vào 32×32 RGB. Mọi thứ trên trang là kết quả chạy thật của FHEClient và FHEServer: không phát lại, không vẽ minh họa.</p>
+    <div id="machine" class="machine" role="status">Đang kiểm tra máy…</div>
+    <div id="runlinks" class="runlinks" hidden>
+      <a id="runlink" target="_blank" rel="noopener">Nhật ký chi tiết của lần chạy này</a>
+      <a href="/runs" target="_blank" rel="noopener">Tất cả các lần chạy</a>
+    </div>
+    <ol id="flow" class="flow" aria-label="Các bước">
+      <li data-step="input"><b>①</b> Ảnh</li>
+      <li data-step="keys"><b>②</b> Khóa</li>
+      <li data-step="encrypt"><b>③</b> Mã hóa</li>
+      <li data-step="infer"><b>④</b> Tính</li>
+      <li data-step="result"><b>⑤</b> Kết quả mã</li>
+      <li data-step="decrypt"><b>⑥</b> Giải mã</li>
+      <li data-step="plain"><b>⑦</b> Đối chiếu</li>
+    </ol>
+  </header>
+
+  <section id="card-input" class="card">
+    <h2><span class="num">①</span> Tải ảnh lên</h2>
+    <div class="uploadrow">
+      <div class="uploadleft">
+        <label id="drop" class="drop" tabindex="0">
+          <input id="file" type="file" accept="image/png,image/jpeg,image/bmp,image/webp" hidden>
+          <strong>Kéo thả ảnh vào đây</strong><span>hoặc bấm để chọn tệp · đúng 32×32 · PNG, JPEG, BMP, WebP · tối đa 2 MB</span>
+        </label>
+        <div id="labelrow" class="labelrow">Nhãn thật (tùy chọn):
+          <label><input type="radio" name="label" value="" checked> Không</label>
+          <label><input type="radio" name="label" value="Handgun"> Súng</label>
+          <label><input type="radio" name="label" value="Knife"> Dao</label>
+        </div>
+        <div id="inputerror" class="error" hidden></div>
+        <button id="start" class="primary" disabled>▶ Tải ảnh lên</button>
+      </div>
+      <figure id="previewbox" hidden>
+        <img id="preview" class="pixel" width="192" height="192" alt="Ảnh đã chọn">
+        <figcaption id="previewinfo"></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="queuecard" class="card wait" hidden>
+    <div id="queuetext"></div>
+    <button id="cancelq" class="ghost">Hủy</button>
+  </section>
+
+  <section id="card-keys" class="card" hidden>
+    <h2><span class="num">②</span> Khóa <span id="keystag" class="tag clear"></span><span id="keysec" class="time"></span></h2>
+    <div id="keyprogress" hidden>
+      <div class="bar"><div id="keybar"></div></div>
+      <div id="keybarinfo" class="barinfo"></div>
+    </div>
+    <table class="keys" id="keyfiles"></table>
+    <p class="note" id="keysummary"></p>
+    <table class="keys" id="params"></table>
+    <pre id="log-keys" class="log short"></pre>
+  </section>
+
+  <section id="card-encrypt" class="card" hidden>
+    <h2><span class="num">③</span> Client mã hóa ảnh <span id="encsec" class="time"></span></h2>
+    <div class="pair">
+      <figure><img id="encplain" class="pixel" width="128" height="128" alt="Ảnh rõ"><figcaption>Ảnh rõ, client giữ</figcaption></figure>
+      <div class="grow">
+        <p class="note" id="encstructure"></p>
+        <p class="note" id="pairnote"></p>
+      </div>
+    </div>
+    <p class="note">Các hệ số đầu tiên của bản mã, đúng như lưu trong tệp (số nguyên 64 bit):</p>
+    <table class="keys mono" id="encsample"></table>
+    <pre id="log-encrypt" class="log short"></pre>
+    <a id="dl-input" class="dl" target="_blank" rel="noopener" hidden>Tải bản mã đầu vào (tệp thật)</a>
+  </section>
+
+  <section id="card-infer" class="card" hidden>
+    <h2><span class="num">④</span> Server tính trên bản mã <span id="infclock" class="time"></span></h2>
+    <div class="bar"><div id="bar"></div></div>
+    <div id="barinfo" class="barinfo"></div>
+    <div class="counters">
+      <div><b id="c-boot">0 / 21</b><span>Bootstrap</span></div>
+      <div><b id="c-relu">0 / 19</b><span>ReLU</span></div>
+      <div><b id="c-conv">0 / 21</b><span>Convolution</span></div>
+    </div>
+    <div id="blocks" class="blocks"></div>
+    <div id="resources" class="note"></div>
+    <div class="filters" id="filters">
+      <button data-kind="all" class="on">Tất cả</button><button data-kind="bootstrap">Bootstrap</button><button data-kind="activation">ReLU</button>
+      <button data-kind="convolution">Convolution</button><button data-kind="layer">Khối</button>
+    </div>
+    <pre id="log" class="log" aria-live="off"></pre>
+    <button id="cancel" class="ghost">Hủy lần chạy</button>
+  </section>
+
+  <section id="card-result" class="card" hidden>
+    <h2><span class="num">⑤</span> Kết quả server trả về (vẫn là bản mã)</h2>
+    <p class="note" id="resnote"></p>
+    <table class="keys mono" id="ressample"></table>
+    <a id="dl-result" class="dl" target="_blank" rel="noopener" hidden>Tải bản mã kết quả (tệp thật)</a>
+  </section>
+
+  <section id="card-decrypt" class="card" hidden>
+    <h2><span class="num">⑥</span> Client giải mã <span id="decsec" class="time"></span></h2>
+    <div class="scores">
+      <div class="score"><span>Súng (Handgun)</span><div class="sbar"><i id="s-h"></i></div><b id="v-h">…</b></div>
+      <div class="score"><span>Dao (Knife)</span><div class="sbar"><i id="s-k"></i></div><b id="v-k">…</b></div>
+    </div>
+    <div id="verdict" class="verdict" hidden></div>
+    <pre id="log-decrypt" class="log short"></pre>
+  </section>
+
+  <section id="card-plain" class="card" hidden>
+    <h2><span class="num">⑦</span> Đối chiếu với mô hình không mã hóa</h2>
+    <table class="compare" id="compare"></table>
+  </section>
+
+  <section id="card-summary" class="card" hidden>
+    <h2>Tóm tắt</h2>
+    <div id="summary"></div>
+    <p id="summarylinks" class="note"></p>
+    <button id="again" class="primary">Chạy ảnh khác</button>
+  </section>
+
+  <section id="card-failed" class="card failed" hidden>
+    <h2>Lần chạy không hoàn tất</h2>
+    <div id="failtext"></div>
+    <pre id="failmsg" class="log"></pre>
+    <button id="again2" class="primary">Thử lại</button>
+  </section>
+
+  <section id="gatebar" class="gate" hidden>
+    <div class="gatetext"><b id="gatetitle"></b><span id="gatedetail"></span><small id="gatetimeout"></small></div>
+    <div id="gateopts" class="gateopts"></div>
+    <button id="gatecancel" class="ghost">Hủy</button>
+  </section>
+
+  <footer>
+    Trang chạy trên một máy duy nhất: backend đóng vai client nên giữ khóa bí mật và nhìn thấy ảnh gốc. Chỉ FHEServer là không nhìn thấy gì.
+  </footer>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

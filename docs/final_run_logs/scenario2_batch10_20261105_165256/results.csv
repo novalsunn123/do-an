@@ -1,0 +1,11 @@
+image,true_class,handgun_logit,knife_logit,prediction,correct,inference_seconds,status
+Handgun/2001_0.png,Handgun,4.30235,-4.29697,Handgun,1,108.8,ok
+Handgun/2003_0.png,Handgun,1.94551,-1.94561,Handgun,1,108.8,ok
+Handgun/2004_0.png,Handgun,2.53888,-2.53523,Handgun,1,108.8,ok
+Handgun/2005_0.png,Handgun,1.63349,-1.63199,Handgun,1,108.8,ok
+Handgun/2006_0.png,Handgun,1.51596,-1.51571,Handgun,1,108.8,ok
+Knife/4079_0.png,Knife,-1.67115,1.66629,Knife,1,108.8,ok
+Knife/4080_0.png,Knife,-2.96558,2.95789,Knife,1,108.8,ok
+Knife/4081_0.png,Knife,-2.9384,2.93092,Knife,1,108.8,ok
+Knife/4082_0.png,Knife,-2.05002,2.04501,Knife,1,108.8,ok
+Knife/4083_0.png,Knife,-2.22838,2.22314,Knife,1,108.8,ok

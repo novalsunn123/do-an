@@ -1,0 +1,8 @@
+title=Scenario 1: single encrypted image
+started=2026-11-05 16:00:03
+commit=32b67a3
+openfhe=OpenFHE 1.6.0, CKKS, ring 2^16, ResNet-20, 21 bootstraps, 19 ReLU of degree 59
+finished=2026-11-05 16:08:42
+configuration=1 image, 16 pinned OpenMP threads
+inference_seconds=500.4
+seconds_per_image=500.4

@@ -1,0 +1,9 @@
+========== STAGED FULL-VAL SUMMARY ==========
+Attempted:       190/190
+Valid decrypted: 190
+Decrypt errors:  0
+Accuracy:        174/190 (91.58%)
+Handgun:         89/100 (89.00%)
+Knife:           85/90 (94.44%)
+Avg amortized inference/image: 106.109s
+Results CSV:     /home/ubuntu/HE/final_run_logs/scenario3_full190_20261105_174357/staged/results.csv

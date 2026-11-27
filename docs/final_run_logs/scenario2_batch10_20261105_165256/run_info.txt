@@ -1,0 +1,8 @@
+title=Scenario 2: 10 encrypted images in parallel
+started=2026-11-05 16:52:56
+commit=32b67a3
+openfhe=OpenFHE 1.6.0, CKKS, ring 2^16, ResNet-20, 21 bootstraps, 19 ReLU of degree 59
+finished=2026-11-05 17:11:54
+configuration=10 images at once, not pinned to cores
+inference_seconds=1088.4
+seconds_per_image=108.8

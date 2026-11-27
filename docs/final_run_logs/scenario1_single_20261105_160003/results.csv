@@ -1,0 +1,2 @@
+image,true_class,handgun_logit,knife_logit,prediction,correct,inference_seconds,status
+Handgun/2001_0.png,Handgun,4.30241,-4.29705,Handgun,1,500.4,ok

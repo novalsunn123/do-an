@@ -1,0 +1,7 @@
+title=Scenario 3: full validation set
+started=2026-11-05 17:43:57
+commit=32b67a3
+openfhe=OpenFHE 1.6.0, CKKS, ring 2^16, ResNet-20, 21 bootstraps, 19 ReLU of degree 59
+configuration=16 images at once, each pinned to its own 2 CPUs
+finished=2026-11-05 23:30:57
+seconds_per_image=105.796

@@ -1,0 +1,11 @@
+index	input	output	circuit_seconds	layer1_seconds	layer2_seconds	layer3_seconds	final_seconds
+1	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/01.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/01.bin	985.406375	263.031783	315.117350	403.290281	3.966961
+2	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/02.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/02.bin	984.568713	262.836854	315.182784	402.616335	3.932740
+3	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/03.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/03.bin	985.136403	262.813568	315.674941	402.741530	3.906363
+4	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/04.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/04.bin	985.279397	262.672921	315.130526	403.491406	3.984545
+5	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/05.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/05.bin	986.069886	262.902054	314.836795	404.369563	3.961474
+6	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/06.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/06.bin	983.978409	262.145600	314.518508	403.490791	3.823511
+7	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/07.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/07.bin	984.746688	262.051994	315.439220	403.339910	3.915563
+8	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/08.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/08.bin	985.443608	262.480993	315.095793	404.010889	3.855934
+9	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/09.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/09.bin	985.495385	262.414887	315.263204	403.908363	3.908932
+10	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/inputs/10.bin	/home/ubuntu/HE/final_run_logs/scenario2_batch10_20261105_165256/data/results/10.bin	986.239555	263.028437	315.541864	403.792629	3.876624

@@ -1,0 +1,85 @@
+Date: 2026-11-05 17:43:57 UTC
+Host: ubuntu
+Commit: 32b67a3c99f9293413c2ecff2456d48cf4c0ed94 on agent/openfhe-1.6
+Uncommitted files: 1
+Server build: build-opt
+Keyset: keys_exp1
+
+== CPU ==
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           45 bits physical, 48 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  32
+On-line CPU(s) list:                     0-31
+Vendor ID:                               GenuineIntel
+BIOS Vendor ID:                          GenuineIntel
+Model name:                              Intel(R) Xeon(R) CPU E5-2696 v4 @ 2.20GHz
+BIOS Model name:                         Intel(R) Xeon(R) CPU E5-2696 v4 @ 2.20GHz  CPU @ 2.0GHz
+BIOS CPU family:                         2
+CPU family:                              6
+Model:                                   79
+Thread(s) per core:                      1
+Core(s) per socket:                      16
+Socket(s):                               2
+Stepping:                                1
+BogoMIPS:                                4399.99
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon nopl xtopology tsc_reliable nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch pti ssbd ibrs ibpb stibp fsgsbase tsc_adjust bmi1 avx2 smep bmi2 invpcid rdseed adx smap xsaveopt arat md_clear flush_l1d arch_capabilities
+Hypervisor vendor:                       VMware
+Virtualization type:                     full
+L1d cache:                               1 MiB (32 instances)
+L1i cache:                               1 MiB (32 instances)
+L2 cache:                                8 MiB (32 instances)
+L3 cache:                                110 MiB (2 instances)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-31
+Vulnerability Gather data sampling:      Not affected
+Vulnerability Indirect target selection: Mitigation; Aligned branch/return thunks
+Vulnerability Itlb multihit:             KVM: Mitigation: VMX unsupported
+Vulnerability L1tf:                      Mitigation; PTE Inversion
+Vulnerability Mds:                       Mitigation; Clear CPU buffers; SMT Host state unknown
+Vulnerability Meltdown:                  Mitigation; PTI
+Vulnerability Mmio stale data:           Mitigation; Clear CPU buffers; SMT Host state unknown
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Mitigation; IBRS
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; IBRS; IBPB conditional; STIBP disabled; RSB filling; PBRSB-eIBRS Not affected; BHI SW loop, KVM SW loop
+Vulnerability Srbds:                     Not affected
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Not affected
+Vulnerability Vmscape:                   Not affected
+
+== Memory ==
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       1.6Gi        15Gi        48Ki        15Gi        29Gi
+Swap:          8.0Gi       287Mi       7.7Gi
+
+== Disk ==
+Filesystem                         Size  Used Avail Use% Mounted on
+/dev/mapper/ubuntu--vg-ubuntu--lv  144G   81G   56G  59% /
+/dev/mapper/ubuntu--vg-ubuntu--lv  144G   81G   56G  59% /
+
+== Kernel ==
+Linux ubuntu 6.8.0-147-generic #147-Ubuntu SMP PREEMPT_DYNAMIC Thu Sep 24 11:33:16 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+Transparent huge pages: always [madvise] never
+
+== Linked libraries (FHEServer) ==
+	linux-vdso.so.1 (0x00007ffe02de5000)
+	libOPENFHEpke.so.1 => /home/ubuntu/HE/openfhe-1.6.0-gcc/lib/libOPENFHEpke.so.1 (0x00007d4b3d400000)
+	libtcmalloc_minimal.so.4 => /home/ubuntu/HE/openfhe-1.6.0-gcc/lib/libtcmalloc_minimal.so.4 (0x00007d4b3d229000)
+	libOPENFHEcore.so.1 => /home/ubuntu/HE/openfhe-1.6.0-gcc/lib/libOPENFHEcore.so.1 (0x00007d4b3ce00000)
+	libstdc++.so.6 => /lib/x86_64-linux-gnu/libstdc++.so.6 (0x00007d4b3ca00000)
+	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007d4b3d140000)
+	libgomp.so.1 => /lib/x86_64-linux-gnu/libgomp.so.1 (0x00007d4b3d0ea000)
+	libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007d4b3d707000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007d4b3c600000)
+	libOPENFHEbinfhe.so.1 => /home/ubuntu/HE/openfhe-1.6.0-gcc/lib/libOPENFHEbinfhe.so.1 (0x00007d4b3d04a000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007d4b3d907000)
+
+== Settings ==
+FHE_IMAGE_PARALLEL=16
+FHE_SERVER_BUILD=build-opt
+FHE_TRACE=1
+FHE_WORKER_PIN=1
